@@ -14,9 +14,9 @@
     "check": "pnpm typecheck && pnpm test && pnpm build && pnpm run preview && pnpm build:release && pnpm test:browser"
   },
   "devDependencies": {
-    "@playwright/test": "1.58.2",
-    "esbuild": "0.27.3",
-    "typescript": "5.9.3",
-    "vitest": "4.1.8"
+    "@playwright/test": "1.66.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   }
 }
