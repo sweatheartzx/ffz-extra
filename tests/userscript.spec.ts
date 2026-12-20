@@ -43,9 +43,10 @@ test.beforeEach(async ({ page }) => {
         addon: {
           Addon: class {
             settings = settings;
-            static register(id: string, info: { name: string }) {
+            static register(id: string, info: { name: string; description: string }) {
               document.documentElement.dataset.addon = id;
               document.documentElement.dataset.name = info.name;
+              document.documentElement.dataset.description = info.description;
               new this();
             }
             enable() {
@@ -69,6 +70,10 @@ test('registers FFZ Extra and creates a new history database on a clean install'
   await start(page);
   await expect(page.locator('html')).toHaveAttribute('data-addon', 'ffz-extra');
   await expect(page.locator('html')).toHaveAttribute('data-name', 'FFZ Extra');
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-description',
+    'Extra features and tweaks for Twitch.',
+  );
   await expect
     .poll(() => page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name)))
     .toEqual(['ffz-extra-history']);
@@ -200,6 +205,10 @@ test('restores Russian labels on a Russian Twitch page', async ({ page }) => {
     document.documentElement.lang = 'ru';
   });
   await page.addScriptTag({ path: 'dist/ffz-extra.user.js' });
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-description',
+    'Дополнительные функции и настройки для Twitch.',
+  );
   await expect(page.locator('#ffz-extra-chatters')).toHaveAttribute('title', /Аккаунтов в чате/);
 });
 

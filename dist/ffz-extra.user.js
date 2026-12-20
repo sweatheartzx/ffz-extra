@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         FFZ Extra
 // @namespace    https://github.com/sweatheartzx/ffz-extra
-// @version      0.3.2
-// @description  Live Twitch chat counts and local viewer history. Requires FrankerFaceZ.
+// @version      0.3.3
+// @description  Extra features and tweaks for Twitch.
 // @homepageURL  https://github.com/sweatheartzx/ffz-extra
 // @updateURL    https://raw.githubusercontent.com/sweatheartzx/ffz-extra/main/dist/ffz-extra.meta.js
 // @downloadURL  https://raw.githubusercontent.com/sweatheartzx/ffz-extra/main/dist/ffz-extra.user.js
@@ -17,6 +17,7 @@
   // src/core/labels.ts
   var locale = (globalThis.document?.documentElement?.lang || globalThis.navigator?.language || "en").toLowerCase().startsWith("ru") ? "ru-RU" : "en-US";
   var english = {
+    description: "Extra features and tweaks for Twitch.",
     history: "Viewer history",
     close: "Close",
     chat: "In chat",
@@ -46,6 +47,7 @@
     backgroundInfo: "Your browser may suspend the tab. Gaps over 90 seconds stay blank."
   };
   var russian = {
+    description: "Дополнительные функции и настройки для Twitch.",
     history: "История онлайна",
     close: "Закрыть",
     chat: "В чате",
@@ -915,7 +917,7 @@
         this.stopCounter?.();
       }
     }
-    Extra.register(ID, { name: "FFZ Extra" });
+    Extra.register(ID, { name: "FFZ Extra", description: labels.description });
   }
   var attempts = 0;
   function init() {

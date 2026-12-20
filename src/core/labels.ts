@@ -8,6 +8,7 @@ export const locale = (
   ? 'ru-RU'
   : 'en-US';
 const english = {
+  description: 'Extra features and tweaks for Twitch.',
   history: 'Viewer history',
   close: 'Close',
   chat: 'In chat',
@@ -38,6 +39,7 @@ const english = {
   backgroundInfo: 'Your browser may suspend the tab. Gaps over 90 seconds stay blank.',
 };
 const russian: typeof english = {
+  description: 'Дополнительные функции и настройки для Twitch.',
   history: 'История онлайна',
   close: 'Закрыть',
   chat: 'В чате',

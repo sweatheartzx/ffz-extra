@@ -47,7 +47,7 @@ export interface FFZGlobal {
     addon: {
       Addon: {
         new (...args: unknown[]): { settings: Settings; enable(): void };
-        register(id: string, info: { name: string }): void;
+        register(id: string, info: { name: string; description: string }): void;
       };
     };
   };

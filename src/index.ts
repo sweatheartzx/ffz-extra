@@ -56,7 +56,7 @@ function register(FFZ: FFZGlobal, ffz: FFZ) {
       this.stopCounter?.();
     }
   }
-  Extra.register(ID, { name: 'FFZ Extra' });
+  Extra.register(ID, { name: 'FFZ Extra', description: labels.description });
 }
 
 let attempts = 0;

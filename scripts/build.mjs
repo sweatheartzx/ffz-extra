@@ -7,7 +7,7 @@ const header = `// ==UserScript==
 // @name         FFZ Extra
 // @namespace    https://github.com/${repo}
 // @version      ${version}
-// @description  Live Twitch chat counts and local viewer history. Requires FrankerFaceZ.
+// @description  Extra features and tweaks for Twitch.
 // @homepageURL  https://github.com/${repo}
 // @updateURL    ${base}.meta.js
 // @downloadURL  ${base}.user.js
