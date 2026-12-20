@@ -64,6 +64,23 @@ async function timed<T>(promise: Promise<T>) {
   }
 }
 
+// A missing viewer badge can also mean a layout change. Only explicit,
+// error-free Twitch responses can confirm a channel is offline.
+export async function broadcastStatus(client: Client, login: string) {
+  const { data, error, errors } = await timed(
+    client.query({
+      query,
+      variables: { name: login },
+      fetchPolicy: 'no-cache',
+      errorPolicy: 'all',
+    }),
+  );
+  if (error || errors?.length || !data?.user?.id) return undefined;
+  const stream = data.user.stream;
+  if (stream === null) return null;
+  return stream?.id ? login + '/' + stream.id : undefined;
+}
+
 export function displayedViewers(ffz: FFZ) {
   const node = document.querySelector(native);
   const alt = document.querySelector(alternative + ' .ffz-stat-text');
@@ -91,10 +108,12 @@ export async function sample(
       }),
     );
   let data;
+  let offline = false;
   if (history && !state.legacy) {
     try {
       const result = await request(event?.trusted ? eventQuery : query);
       data = result.data;
+      offline = !!data?.user?.id && data.user.stream === null && !result.errors?.length && !result.error;
       if (!data?.channel && !data?.user && (result.errors?.length || result.error)) state.legacy = true;
     } catch (error) {
       const err = error as {
@@ -123,9 +142,9 @@ export async function sample(
       // Never write to an unidentified stream.
     }
   }
-  if (!valid(chat) && !id) throw new Error('No Twitch data');
+  if (!valid(chat) && !id && !offline) throw new Error('No Twitch data');
   return {
-    stream: id ? state.login + '/' + id : null,
+    stream: id ? state.login + '/' + id : offline ? null : undefined,
     t: event?.at ?? Date.now(),
     viewers: event?.trusted
       ? event.viewers

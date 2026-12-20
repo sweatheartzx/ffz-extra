@@ -1,6 +1,8 @@
 import { labels, locale } from '../core/labels';
-import { ID, GAP, PERIOD, valid, fmt } from '../core/shared';
-import type { Point, Sample, State } from '../core/types';
+import { timeline } from './timeline';
+import { ID, GAP, valid, fmt } from '../core/shared';
+import type { Point, State } from '../core/types';
+import { historyOptions } from './history-options';
 import styles from './history.css';
 export function popup(badge: HTMLButtonElement, getState: () => State | null) {
   const host = document.createElement('div');
@@ -47,6 +49,7 @@ export function popup(badge: HTMLButtonElement, getState: () => State | null) {
   const canvas = create(section, 'canvas');
   canvas.setAttribute('role', 'img');
   const note = create(section, 'small');
+  const options = historyOptions(section, close, getState, () => resize());
   const context = canvas.getContext('2d')!;
   let pointer: number | null = null,
     pending = 0;
@@ -61,24 +64,24 @@ export function popup(badge: HTMLButtonElement, getState: () => State | null) {
     if (!host.isConnected) return;
     const state = getState();
     if (!state) return hide();
+    options.sync();
     const points = state.points;
-    const rgb = getComputedStyle(section)
-      .backgroundColor.match(/[0-9.]+/g)
-      ?.map(Number);
-    const light = rgb && rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 > 146;
-    const colors = light ? ['#772ce8', '#00786c'] : ['#bf94ff', '#13d9bc'];
+    const colors = ['#bf94ff', '#13d9bc'];
     const last = points.at(-1);
-    note.textContent = state.error
-      ? labels.retry
-      : state.memory
-        ? labels.memory
-        : !last
-          ? state.busy
-            ? labels.loading
-            : labels.unknown
-          : points.length === 1
-            ? labels.first
-            : '';
+    note.textContent =
+      state.missing && state.missing >= 3
+        ? labels.unavailable
+        : state.cleared && !last
+          ? labels.cleared
+          : state.error
+            ? labels.retry
+            : state.memory
+              ? labels.memory
+              : !last
+                ? state.busy
+                  ? labels.loading
+                  : labels.unknown
+                : '';
     canvas.hidden = !last;
     const width = canvas.clientWidth,
       height = canvas.clientHeight;
@@ -89,25 +92,28 @@ export function popup(badge: HTMLButtonElement, getState: () => State | null) {
     const left = 48,
       right = width - 6,
       bottom = height - 26;
-    const x = (p: { t: number }) =>
-      span ? left + ((p.t - from) / span) * (right - left) : (left + right) / 2;
-    let selected: Sample | undefined = last;
-    let guide = null;
+    const { x, breaks, gapWidth, nearest, hit } = timeline(points, left, right);
+    let selected = last;
+    let guide: number | null = null;
+    let pause = 0;
     if (pointer !== null && span && width && last) {
-      guide = Math.max(left, Math.min(right, pointer));
-      const at = from + ((guide - left) / (right - left)) * span;
-      const rightIndex = points.findIndex((p) => p.t >= at);
-      const after = points[rightIndex] || last,
-        before = points[rightIndex - 1] || after;
-      selected = at - before.t < after.t - at ? before : after;
-      if (after.t - before.t > GAP && Math.abs(selected.t - at) > PERIOD / 2)
-        selected = { t: at, chat: null, viewers: null };
-      guide = x(selected);
+      const { point, gap } = hit(pointer);
+      selected = point;
+      if (gap) {
+        pause = gap.duration;
+        guide = gap.center;
+      } else if (point) guide = x(point);
     }
-    stamp.textContent = selected ? clock(selected.t, true) : '';
+    if (pause) {
+      const seconds = Math.round(pause / 1000);
+      const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+        .map((n) => String(n).padStart(2, '0'))
+        .join(':');
+      stamp.textContent = labels.gap + ' ' + duration;
+    } else stamp.textContent = selected ? clock(selected.t, true) : '';
     series.forEach(({ dot, value, key }, i) => {
       dot.style.background = colors[i];
-      value.textContent = fmt((selected || state)[key]);
+      value.textContent = pause ? '—' : fmt((selected || state)[key]);
     });
     if (!width || !last) return;
     canvas.setAttribute(
@@ -150,11 +156,44 @@ export function popup(badge: HTMLButtonElement, getState: () => State | null) {
       ctx.fillRect(left, row, right - left, 1);
     }
     ctx.fillStyle = muted;
-    const intervals = span ? (span < 180000 ? 1 : width < 340 ? 2 : 3) : 0;
+    // All time labels refer to real samples, including after a compressed gap.
+    const intervals = span ? (span < 180000 || width < 265 ? 1 : width < 340 ? 2 : 3) : 0;
+    let previousEnd = left - 10;
     for (let i = 0; i <= intervals; i++) {
-      const t = from + (span * i) / (intervals || 1);
-      ctx.textAlign = !intervals ? 'center' : i === 0 ? 'left' : i === intervals ? 'right' : 'center';
-      ctx.fillText(clock(t, span < 180000), x({ t }), height - 8);
+      const p = nearest(left + ((right - left) * i) / (intervals || 1));
+      const text = clock(p.t, span < 180000);
+      const size = ctx.measureText(text).width;
+      const offset = !intervals
+        ? x(p) - size / 2
+        : !i
+          ? left
+          : i === intervals
+            ? right - size
+            : x(p) - size / 2;
+      if (i && i !== intervals && (offset < previousEnd + 8 || offset + size > right - size - 8))
+        continue;
+      ctx.textAlign = 'left';
+      ctx.fillText(text, offset, height - 8);
+      previousEnd = offset + size;
+    }
+    if (breaks.length) {
+      ctx.strokeStyle = muted;
+      ctx.lineWidth = 1.4;
+      for (const { center } of breaks) {
+        if (gapWidth < 8) {
+          ctx.fillRect(center - 0.5, bottom - 2, 1, 5);
+          continue;
+        }
+        const d = gapWidth < 13 ? 1.35 : 2.3;
+        ctx.beginPath();
+        for (const row of [bottom, (bottom + 10) / 2]) {
+          for (const dx of [-d, d]) {
+            ctx.moveTo(center + dx - d * 0.7, row + 4);
+            ctx.lineTo(center + dx + d * 0.7, row - 4);
+          }
+        }
+        ctx.stroke();
+      }
     }
     if (guide !== null) {
       ctx.fillStyle = '#8c8c9790';
@@ -227,6 +266,8 @@ export function popup(badge: HTMLButtonElement, getState: () => State | null) {
   };
   const observer = new ResizeObserver(resize);
   function hide() {
+    if (!host.isConnected) return;
+    options.hide();
     observer.disconnect();
     host.remove();
     badge.setAttribute('aria-expanded', 'false');

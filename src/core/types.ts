@@ -7,11 +7,19 @@ export interface Settings {
   add(
     key: string,
     definition: {
-      default: boolean;
-      ui: { path: string; title: string; description: string; component: string };
+      default: boolean | number;
+      changed?: (value: boolean | number) => void;
+      ui: {
+        path_tokens: (string | { key: string; title: string; page: boolean })[];
+        title: string;
+        description: string;
+        component: 'setting-check-box' | 'setting-select-box';
+        sort?: number;
+        data?: { value: number; title: string }[];
+      };
     },
   ): void;
-  get(key: string): boolean | undefined;
+  get(key: string): boolean | number | undefined;
 }
 interface TwitchData {
   user?: { id?: string; stream?: { id: string; viewersCount?: number } | null };
@@ -29,9 +37,7 @@ export interface FFZ {
   settings: Settings;
   addons: unknown;
   resolve(key: 'site.apollo'): { client?: Client } | null;
-  resolve(
-    key: 'site.fine',
-  ): {
+  resolve(key: 'site.fine'): {
     getReactInstance?(
       node: Element,
     ): { memoizedProps?: { children?: { props?: { value?: number } } } } | null;
@@ -100,6 +106,8 @@ export interface State {
   chat?: number | null;
   mode?: 'poll' | 'event' | 'start';
   error?: boolean;
+  cleared?: boolean;
+  missing?: number;
   flush?: number | null;
   generation?: number;
   paused?: boolean;

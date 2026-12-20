@@ -2,13 +2,13 @@
   box-sizing: border-box;
 }
 section {
-  background: var(--color-background-elevated-base, #1f1f23);
-  color: var(--color-text-base, #efeff1);
-  border-radius: 9px;
-  padding: 11px 16px 12px;
-  box-shadow:
-    0 5px 22px #0004,
-    0 0 0 1px #80808038;
+  background: #18181b;
+  color: #efeff1;
+  color-scheme: dark;
+  border-radius: 4px;
+  border: 1px solid #ffffff24;
+  padding: 10px 12px 12px;
+  box-shadow: 0 3px 10px #0006;
   font:
     14px/1.4 Inter,
     Arial,
@@ -23,13 +23,15 @@ button {
   align-items: center;
 }
 header {
-  font-size: 15px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #ffffff24;
+  font-size: 14px;
   font-weight: 600;
   gap: 9px;
 }
 time,
 small {
-  color: var(--color-text-alt-2, #adadb8);
+  color: #adadb8;
   font-size: 12px;
   font-weight: 400;
 }
@@ -58,7 +60,7 @@ button {
 nav {
   flex-wrap: wrap;
   gap: 4px 18px;
-  margin: 6px 0 10px;
+  margin: 7px 0 10px;
   font-size: 13px;
 }
 nav button {
@@ -97,4 +99,44 @@ canvas[hidden] {
     gap: 4px 9px;
     font-size: 12px;
   }
+}
+
+.options {
+  font-size: 20px;
+  border-radius: 4px;
+  width: 26px;
+  height: 26px;
+  justify-content: center;
+}
+.options:hover,
+.options[aria-expanded='true'] {
+  background: #8080803d;
+}
+.tools:not([hidden]) {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid #80808044;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12px;
+}
+.tools [role='alert'] {
+  width: 100%;
+}
+.tools [role='alert']:empty {
+  display: none;
+}
+.tools button {
+  color: #bf94ff;
+}
+.tools button:last-of-type {
+  color: #ff8280;
+}
+.tools button:hover {
+  text-decoration: underline;
+}
+.tools button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FFZ Extra
 // @namespace    https://github.com/sweatheartzx/ffz-extra
-// @version      0.3.3
+// @version      0.4.0
 // @description  Extra features and tweaks for Twitch.
 // @homepageURL  https://github.com/sweatheartzx/ffz-extra
 // @updateURL    https://raw.githubusercontent.com/sweatheartzx/ffz-extra/main/dist/ffz-extra.meta.js
@@ -22,11 +22,36 @@
     close: "Close",
     chat: "In chat",
     viewers: "Viewers",
+    actions: "History options",
+    export: "Export stream CSV",
+    clear: "Clear all history",
+    confirm: "Delete recorded history for all channels in this browser? Recording will continue.",
+    cleared: "History cleared. Waiting for the next sample.",
+    saveError: "Could not change local history. Check browser storage.",
+    unavailable: "Twitch data is still unavailable. Check for updates. Retrying automatically.",
     retry: "Waiting for fresh data. Retrying automatically.",
     memory: "Storage unavailable. History will be lost on reload.",
     loading: "Loading…",
     unknown: "Could not identify this stream. Retrying.",
-    first: "First sample saved. Waiting for the next one.",
+    ambient: "Ambient lighting in player bars",
+    ambientInfo: "Uses the video edges to light the empty space beside or above and below the picture. Stops when the picture fills the player.",
+    countsGroup: "Viewer statistics",
+    ambientGroup: "Ambient lighting",
+    method: "Lighting method",
+    methodInfo: "Fill the bars with a zoomed frame, extended edge colors or a reflection.",
+    methods: ["Scale to fill", "Stretch edges", "Mirror"],
+    smooth: "Transition smoothing",
+    smoothInfo: "Higher values soften color changes between samples. 0% switches instantly.",
+    gap: "Gap",
+    blur: "Blur",
+    blurInfo: "Set to 0 to disable blur.",
+    dim: "Darkening",
+    dimInfo: "0% preserves the original brightness.",
+    saturation: "Saturation",
+    saturationInfo: "100% preserves the original colors.",
+    frameRate: "Refresh rate",
+    rateInfo: "Match the video or limit the number of updates per second.",
+    original: "Match video",
     from: "From ",
     to: " to ",
     viewersValue: ". Viewers ",
@@ -41,10 +66,10 @@
     events: "\nUpdated by Twitch events",
     enable: "Show chat count next to live viewers",
     enableInfo: "Updates with Twitch events. Polling starts after 90 seconds of silence.",
-    record: "Save viewer history",
-    recordInfo: "Click the count in parentheses to open the chart. Samples stay in this browser for seven days.",
+    record: "Record viewer history",
+    recordInfo: "Return to the same broadcast to resume its chart. A new broadcast or confirmed offline status clears the old chart for this channel.",
     background: "Record in background tabs",
-    backgroundInfo: "Your browser may suspend the tab. Gaps over 90 seconds stay blank."
+    backgroundInfo: "Keep recording when you switch tabs. Requires history to be enabled. The browser may suspend the tab."
   };
   var russian = {
     description: "Дополнительные функции и настройки для Twitch.",
@@ -52,11 +77,36 @@
     close: "Закрыть",
     chat: "В чате",
     viewers: "Зрители",
+    actions: "Управление историей",
+    export: "CSV этого стрима",
+    clear: "Очистить всю историю",
+    confirm: "Удалить историю всех каналов в этом браузере? Новые замеры продолжат записываться.",
+    cleared: "История очищена. Ждём следующий замер.",
+    saveError: "Не удалось изменить историю. Проверь доступ к хранилищу браузера.",
+    unavailable: "Данные Twitch долго недоступны. Проверь обновления аддона. Продолжаем попытки.",
     retry: "Нет свежих данных. Повторим запрос автоматически.",
     memory: "Хранилище недоступно. История только до перезагрузки.",
     loading: "Получаем данные…",
     unknown: "Не удалось определить эфир. Повторим запрос.",
-    first: "Первая точка сохранена. Ждём следующий замер.",
+    ambient: "Подсветка чёрных полос плеера",
+    ambientInfo: "Цвета по краям видео подсвечивают полосы по бокам или сверху и снизу. Когда полос нет, подсветка останавливается.",
+    countsGroup: "Статистика онлайна",
+    ambientGroup: "Подсветка",
+    method: "Метод подсветки",
+    methodInfo: "В полосах можно показать увеличенный кадр, продолжить цвета края или отразить изображение.",
+    methods: ["Масштабирование", "Растягивание краёв", "Зеркальное отражение"],
+    smooth: "Плавность переходов",
+    smoothInfo: "Чем выше значение, тем мягче меняются цвета между кадрами. При 0% переход мгновенный.",
+    gap: "Пауза",
+    blur: "Размытие",
+    blurInfo: "При 0 размытие выключено.",
+    dim: "Затемнение",
+    dimInfo: "При 0% сохраняется исходная яркость.",
+    saturation: "Насыщенность",
+    saturationInfo: "При 100% сохраняются исходные цвета.",
+    frameRate: "Частота обновления",
+    rateInfo: "Можно ограничить число обновлений в секунду или повторять каждый кадр видео.",
+    original: "Как у видео",
     from: "С ",
     to: " по ",
     viewersValue: ". Зрители ",
@@ -71,31 +121,357 @@
     events: "\nОбновляется по событиям Twitch",
     enable: "Показывать число аккаунтов в чате рядом с онлайном",
     enableInfo: "Обновляется по событию Twitch. Если события пропадут, через 90 секунд включится резервный опрос.",
-    record: "Сохранять историю онлайна",
-    recordInfo: "Нажми на число в скобках, чтобы открыть график. Замеры хранятся в браузере 7 дней.",
+    record: "Записывать историю онлайна",
+    recordInfo: "При возвращении на тот же эфир график восстановится. Когда Twitch подтвердит завершение эфира или начнётся новый, старый график канала удалится.",
     background: "Записывать историю в фоновой вкладке",
-    backgroundInfo: "Браузер может приостановить вкладку. Пропуски больше 90 секунд останутся пустыми."
+    backgroundInfo: "Продолжать запись при переключении на другую вкладку. Работает только при включённой истории. Браузер может приостановить вкладку."
   };
   var labels = locale === "ru-RU" ? russian : english;
 
   // src/core/shared.ts
-  var ID = "ffz-extra";
+  var preview = false;
+  var ID = preview ? "ffz-extra-preview" : "ffz-extra";
+  var NAME = preview ? "FFZ Extra Preview" : "FFZ Extra";
   var LEGACY_ID = "ffz-personal";
   var ENABLED = ID + ".chatters";
   var PERIOD = 3e4;
   var format = new Intl.NumberFormat(locale);
   var native = 'main [data-a-target="animated-channel-viewers-count"]';
   var alternative = 'main .ffz--meta-tray [data-key="viewers"]';
+  var AMBIENT = ID + ".ambient";
   var HISTORY = ID + ".history";
   var BACKGROUND = ID + ".background";
-  var KEEP = 7 * 864e5;
   var GAP = 9e4;
   function channel(path = location.pathname) {
     const login = /^\/([a-z0-9_]+)\/?$/i.exec(path)?.[1].toLowerCase();
-    return !login || ["directory", "downloads", "jobs", "settings", "subscriptions", "videos", "wallet"].includes(login) ? null : login;
+    return !login || [
+      "directory",
+      "downloads",
+      "drops",
+      "inventory",
+      "jobs",
+      "settings",
+      "subscriptions",
+      "videos",
+      "wallet",
+      "login",
+      "signup",
+      "search",
+      "turbo",
+      "friends",
+      "messages",
+      "payments",
+      "store",
+      "team",
+      "teams"
+    ].includes(login) ? null : login;
   }
   var valid = (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
   var fmt = (n) => valid(n) ? format.format(n) : "—";
+
+  // src/modules/ambient.ts
+  var PLAYER = '.video-player__container, .video-player, [data-a-target="video-player"], .video-ref';
+  function bars(width, height, vw, vh) {
+    if (!(width > 0 && height > 0 && vw > 0 && vh > 0)) return null;
+    const scale = Math.min(width / vw, height / vh);
+    const x = (width - vw * scale) / 2;
+    const y = (height - vh * scale) / 2;
+    const size = Math.max(x, y);
+    return size >= 2 ? { sides: x > y, size } : null;
+  }
+  function layout(video, parent) {
+    const style = getComputedStyle(video);
+    const matrix = new DOMMatrixReadOnly(style.transform === "none" ? void 0 : style.transform);
+    const box = video.getBoundingClientRect();
+    const area = parent.getBoundingClientRect();
+    if (!box.width || !box.height || !area.width || !area.height || !video.videoWidth || style.visibility !== "visible" || style.opacity === "0" || !matrix.is2D || matrix.a !== 1 || matrix.d !== 1 || matrix.b !== 0 || matrix.c !== 0 || style.objectPosition !== "50% 50%")
+      return null;
+    const width = parent.clientWidth;
+    const height = parent.clientHeight;
+    if (Math.abs(box.left + box.right - area.left - area.right) > 3 || Math.abs(box.top + box.bottom - area.top - area.bottom) > 3 || box.width > area.width + 1 || box.height > area.height + 1)
+      return null;
+    const fit = style.objectFit;
+    if (fit === "contain" || fit === "scale-down" && (video.videoWidth >= width || video.videoHeight >= height)) {
+      const expected = Math.min(area.width / video.videoWidth, area.height / video.videoHeight);
+      if (box.width + 1 < video.videoWidth * expected || box.height + 1 < video.videoHeight * expected)
+        return null;
+      return bars(width, height, video.videoWidth, video.videoHeight);
+    }
+    if (fit === "fill" || fit === "cover") {
+      if (box.width < area.width - 1 && box.height < area.height - 1) return null;
+      return bars(width, height, box.width, box.height);
+    }
+    return null;
+  }
+  function slices(origin, length, span, source, pixels) {
+    const result = [];
+    for (let tile = Math.floor(origin / span); tile < Math.ceil((origin + length) / span); tile++) {
+      const a = Math.max(tile * span, origin);
+      const b = Math.min((tile + 1) * span, origin + length);
+      const start = Math.round((a - origin) * pixels / length);
+      const end = Math.round((b - origin) * pixels / length);
+      if (end <= start) continue;
+      const flip = tile % 2 !== 0;
+      result.push({
+        source: Math.max(0, (flip ? (tile + 1) * span - b : a - tile * span) * source / span),
+        extent: (b - a) * source / span,
+        offset: flip ? end : start,
+        pixels: end - start,
+        direction: flip ? -1 : 1
+      });
+    }
+    return result;
+  }
+  function edgeSlices(origin, length, span, source, pixels) {
+    const start = Math.min(pixels, Math.max(0, Math.round(-origin * pixels / length)));
+    const end = Math.min(pixels, Math.max(0, Math.round((span - origin) * pixels / length)));
+    const result = [];
+    if (start > 0) result.push({ source: 0, extent: 1, offset: 0, pixels: start, direction: 1 });
+    if (end > start) {
+      const a = Math.max(origin, 0);
+      const b = Math.min(span, origin + length);
+      result.push({
+        source: a * source / span,
+        extent: (b - a) * source / span,
+        offset: start,
+        pixels: end - start,
+        direction: 1
+      });
+    }
+    if (end < pixels)
+      result.push({ source: source - 1, extent: 1, offset: end, pixels: pixels - end, direction: 1 });
+    return result;
+  }
+  function blendWeight(elapsed, smooth) {
+    return smooth ? -Math.expm1(-Math.max(elapsed, 0) / (2.8 * smooth)) : 1;
+  }
+  function lighting(video, parent, geometry, options2) {
+    const { sides, size } = geometry;
+    const { method, smooth, blur, dim, saturation, fps } = options2;
+    const width = parent.clientWidth, height = parent.clientHeight;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const scale = method === 0 ? Math.max(width / vw, height / vh) : Math.min(width / vw, height / vh);
+    const mapAxis = method === 2 ? slices : edgeSlices;
+    const ratio = window.devicePixelRatio || 1;
+    const pad = Math.ceil(blur * 3);
+    const w = sides ? size : width, h = sides ? height : size;
+    const filters = [
+      blur && "blur(" + blur + "px)",
+      dim && "brightness(" + (100 - dim) + "%)",
+      saturation !== 100 && "saturate(" + saturation + "%)"
+    ].filter(Boolean).join(" ") || "none";
+    const strips = [false, true].map((far) => {
+      const clip = document.createElement("div");
+      clip.setAttribute("aria-hidden", "true");
+      const edge = sides ? far ? "right" : "left" : far ? "bottom" : "top";
+      clip.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;width:${w}px;height:${h}px;${sides ? "top" : "left"}:0;${edge}:0;`;
+      const canvas = document.createElement("canvas");
+      canvas.dataset.ffzAmbient = ID;
+      const cw = w + 2 * pad, ch = h + 2 * pad;
+      canvas.width = Math.round(cw * ratio);
+      canvas.height = Math.round(ch * ratio);
+      canvas.style.cssText = `position:absolute;display:block;pointer-events:none;max-width:none;max-height:none;left:${-pad}px;top:${-pad}px;width:${cw}px;height:${ch}px;filter:${filters}`;
+      clip.append(canvas);
+      const target = smooth ? document.createElement("canvas") : canvas;
+      if (smooth) {
+        target.width = canvas.width;
+        target.height = canvas.height;
+      }
+      const ctx = target.getContext("2d", { alpha: false });
+      const output = canvas.getContext("2d", { alpha: false });
+      if (!ctx || !output) return;
+      ctx.imageSmoothingQuality = "high";
+      const x0 = (far && sides ? width - w : 0) + (vw * scale - width) / 2 - pad;
+      const y0 = (far && !sides ? height - h : 0) + (vh * scale - height) / 2 - pad;
+      const xs = mapAxis(x0, cw, vw * scale, vw, canvas.width);
+      const ys = mapAxis(y0, ch, vh * scale, vh, canvas.height);
+      return {
+        clip,
+        paint() {
+          for (const x of xs)
+            for (const y of ys) {
+              ctx.setTransform(x.direction, 0, 0, y.direction, x.offset, y.offset);
+              ctx.drawImage(video, x.source, y.source, x.extent, y.extent, 0, 0, x.pixels, y.pixels);
+            }
+        },
+        mix(alpha) {
+          output.globalAlpha = alpha;
+          output.drawImage(target, 0, 0);
+        }
+      };
+    });
+    const [a, b] = strips;
+    if (!a || !b) return;
+    const oldPosition = parent.style.position;
+    const relative = getComputedStyle(parent).position === "static";
+    if (relative) parent.style.position = "relative";
+    video.after(a.clip, b.clip);
+    const useFrames = typeof video.requestVideoFrameCallback === "function";
+    let callback = 0, stopped = false, due = 0, previous = -1;
+    let animation = 0, lastMix, lastSample = 0;
+    function blend(time) {
+      animation = 0;
+      if (stopped) return;
+      if (document.hidden || !video.isConnected || video.ended || video.parentElement !== parent)
+        return stop();
+      if (video.paused) return;
+      const done = time - lastSample >= 2.8 * smooth * 5;
+      const alpha = done ? 1 : blendWeight(time - (lastMix ?? time), smooth);
+      if (alpha > 0) {
+        a.mix(alpha);
+        b.mix(alpha);
+        lastMix = time;
+      }
+      if (!done) animation = requestAnimationFrame(blend);
+    }
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      cancelAnimationFrame(animation);
+      if (useFrames) video.cancelVideoFrameCallback(callback);
+      else cancelAnimationFrame(callback);
+      a.clip.remove();
+      b.clip.remove();
+      if (relative && parent.style.position === "relative") parent.style.position = oldPosition;
+    }
+    function draw(time) {
+      if (stopped) return;
+      if (!video.isConnected || video.parentElement !== parent || document.hidden || video.ended)
+        return stop();
+      if (video.readyState >= 2 && !video.seeking && (useFrames || previous !== video.currentTime) && time + 1 >= due) {
+        try {
+          a.paint();
+          b.paint();
+          if (smooth) {
+            lastSample = time;
+            if (lastMix === void 0) {
+              a.mix(1);
+              b.mix(1);
+              lastMix = time;
+            } else if (!animation) {
+              lastMix = time;
+              animation = requestAnimationFrame(blend);
+            }
+          }
+          previous = video.currentTime;
+          if (fps) {
+            const interval = 1e3 / fps;
+            due = (due && time - due < interval ? due : time) + interval;
+          }
+        } catch {
+          return stop();
+        }
+      }
+      if (!video.paused)
+        callback = useFrames ? video.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
+    }
+    draw(performance.now());
+    return stop;
+  }
+  function startAmbient(options2) {
+    let video = null;
+    let parent = null;
+    let visible = true;
+    let stop;
+    let pending = 0, disposed = false;
+    const resize = new ResizeObserver(schedule);
+    const visibility = new IntersectionObserver((entries) => {
+      for (const entry of entries)
+        if (entry.target === video) {
+          visible = entry.isIntersecting;
+          if (!visible) clear();
+          else schedule();
+        }
+    });
+    const changes = new MutationObserver(schedule);
+    function clear() {
+      stop?.();
+      stop = void 0;
+    }
+    function find() {
+      if (!channel() && !/^\/videos\/\d+/.test(location.pathname)) return null;
+      let best = null;
+      let area = 0;
+      for (const item of document.querySelectorAll("video")) {
+        if (!item.closest(PLAYER) || item.closest('[data-a-target="preview-card"]')) continue;
+        const score = item.clientWidth * item.clientHeight;
+        if (score > area) {
+          best = item;
+          area = score;
+        }
+      }
+      return best;
+    }
+    function update() {
+      pending = 0;
+      clear();
+      const next = find();
+      if (video !== next || parent !== next?.parentElement) {
+        resize.disconnect();
+        changes.disconnect();
+        visibility.disconnect();
+        video = next;
+        parent = video?.parentElement ?? null;
+        visible = true;
+        if (video && parent) {
+          resize.observe(video);
+          resize.observe(parent);
+          changes.observe(video, { attributes: true, attributeFilter: ["style", "class"] });
+          visibility.observe(video);
+        }
+      }
+      if (!video || !parent || document.hidden || !visible || video.ended || video === document.pictureInPictureElement || video.seeking || video.readyState < 2)
+        return;
+      const geometry = layout(video, parent);
+      if (geometry) stop = lighting(video, parent, geometry, options2);
+    }
+    function schedule() {
+      if (!disposed && !pending && !document.hidden) pending = requestAnimationFrame(update);
+    }
+    function changed(event) {
+      if (event.target instanceof HTMLVideoElement && event.target !== video && !event.target.closest(PLAYER))
+        return;
+      if (event.type === "resize" && !(event.target instanceof HTMLVideoElement)) return;
+      if (document.hidden || event.target === video && ["emptied", "ended", "enterpictureinpicture"].includes(event.type))
+        clear();
+      schedule();
+    }
+    const events = [
+      "playing",
+      "loadeddata",
+      "resize",
+      "pause",
+      "seeked",
+      "emptied",
+      "ended",
+      "enterpictureinpicture",
+      "leavepictureinpicture",
+      "visibilitychange",
+      "fullscreenchange"
+    ];
+    for (const event of events) document.addEventListener(event, changed, true);
+    const navigation = window.navigation;
+    navigation?.addEventListener("currententrychange", schedule);
+    window.addEventListener("popstate", schedule);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("pageshow", schedule);
+    window.addEventListener("pagehide", clear);
+    schedule();
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(pending);
+      for (const event of events) document.removeEventListener(event, changed, true);
+      navigation?.removeEventListener("currententrychange", schedule);
+      window.removeEventListener("popstate", schedule);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("pageshow", schedule);
+      window.removeEventListener("pagehide", clear);
+      resize.disconnect();
+      visibility.disconnect();
+      changes.disconnect();
+      clear();
+    };
+  }
 
   // src/core/playback.ts
   function listenPlayback(state, receive) {
@@ -282,6 +658,20 @@
       clearTimeout(timer);
     }
   }
+  async function broadcastStatus(client, login) {
+    const { data, error, errors } = await timed(
+      client.query({
+        query,
+        variables: { name: login },
+        fetchPolicy: "no-cache",
+        errorPolicy: "all"
+      })
+    );
+    if (error || errors?.length || !data?.user?.id) return void 0;
+    const stream = data.user.stream;
+    if (stream === null) return null;
+    return stream?.id ? login + "/" + stream.id : void 0;
+  }
   function displayedViewers(ffz) {
     const node = document.querySelector(native);
     const alt = document.querySelector(alternative + " .ffz-stat-text");
@@ -300,10 +690,12 @@
       })
     );
     let data;
+    let offline = false;
     if (history && !state.legacy) {
       try {
         const result = await request(event?.trusted ? eventQuery : query);
         data = result.data;
+        offline = !!data?.user?.id && data.user.stream === null && !result.errors?.length && !result.error;
         if (!data?.channel && !data?.user && (result.errors?.length || result.error)) state.legacy = true;
       } catch (error) {
         const err = error;
@@ -326,9 +718,9 @@
       } catch {
       }
     }
-    if (!valid(chat) && !id) throw new Error("No Twitch data");
+    if (!valid(chat) && !id && !offline) throw new Error("No Twitch data");
     return {
-      stream: id ? state.login + "/" + id : null,
+      stream: id ? state.login + "/" + id : offline ? null : void 0,
       t: event?.at ?? Date.now(),
       viewers: event?.trusted ? event.viewers : valid(stream?.viewersCount) ? stream.viewersCount : displayedViewers(ffz),
       chat: valid(chat) ? chat : null
@@ -342,9 +734,9 @@
     return Number.isInteger(slot) ? slot + 1e-6 : slot;
   }
   var opening;
-  var nextCleanup = 0;
   async function historyDatabaseName() {
     const current = ID + "-history";
+    if (preview) return current;
     const legacy = LEGACY_ID + "-history";
     if (!indexedDB.databases) return legacy;
     const databases = await indexedDB.databases().catch(() => null);
@@ -357,15 +749,37 @@
   }
   function openDatabase(name2) {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(name2, 1);
-      req.onupgradeneeded = () => {
-        const store = req.result.createObjectStore("samples", { keyPath: ["stream", "slot"] });
-        store.createIndex("time", "t");
+      const req = indexedDB.open(name2, 2);
+      req.onupgradeneeded = (event) => {
+        const current = req.result.createObjectStore("current");
+        if (event.oldVersion === 0) {
+          const store = req.result.createObjectStore("samples", { keyPath: ["stream", "slot"] });
+          store.createIndex("time", "t");
+          return;
+        }
+        const samples = req.transaction.objectStore("samples");
+        const cursor = samples.index("time").openCursor(null, "prev");
+        const latest = /* @__PURE__ */ new Map();
+        cursor.onsuccess = () => {
+          const row = cursor.result;
+          if (!row) return;
+          const { stream, t } = row.value;
+          const login = stream.split("/")[0];
+          if (!latest.has(login)) {
+            latest.set(login, stream);
+            current.put({ stream, observed: t }, login);
+          } else if (latest.get(login) !== stream) row.delete();
+          row.continue();
+        };
       };
       req.onerror = () => reject(req.error);
       req.onblocked = () => reject(new Error("Storage is busy"));
       req.onsuccess = () => {
         const db = req.result;
+        try {
+          localStorage.removeItem(ID + ".retentionDays");
+        } catch {
+        }
         db.onversionchange = () => {
           db.close();
           opening = null;
@@ -374,39 +788,176 @@
       };
     });
   }
-  async function persist(point, load) {
+  var stores = ["samples", "current"];
+  async function clearHistory() {
     const db = await database();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction("samples", "readwrite");
-      const store = tx.objectStore("samples");
-      const cleanup = point.t >= nextCleanup;
-      if (cleanup) {
-        const cursor = store.index("time").openKeyCursor(IDBKeyRange.upperBound(point.t - KEEP, true));
-        cursor.onsuccess = () => {
-          const entry = cursor.result;
-          if (entry) {
-            store.delete(entry.primaryKey);
-            entry.continue();
-          }
-        };
-      }
-      store.put(point);
-      const rows = load && store.getAll(
-        IDBKeyRange.bound(
-          [point.stream, Math.floor((point.t - KEEP) / PERIOD)],
-          [point.stream, Number.MAX_SAFE_INTEGER]
-        )
-      );
-      tx.oncomplete = () => {
-        if (cleanup) nextCleanup = point.t + 36e5;
-        resolve(rows ? rows.result : null);
+      const tx = db.transaction(stores, "readwrite");
+      for (const name2 of stores) tx.objectStore(name2).clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+  async function hasCachedStream(login) {
+    const db = await database();
+    return new Promise((resolve, reject) => {
+      const read = db.transaction("current").objectStore("current").getKey(login);
+      read.onsuccess = () => resolve(read.result !== void 0);
+      read.onerror = () => reject(read.error);
+    });
+  }
+  async function updateBroadcast(login, stream, observed, point, load = false) {
+    const db = await database();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(stores, "readwrite");
+      const current = tx.objectStore("current");
+      const samples = tx.objectStore("samples");
+      const read = current.get(login);
+      let rows;
+      read.onsuccess = () => {
+        const old = read.result;
+        if (old && old.observed > observed && old.stream !== stream) return;
+        if (old && old.stream !== stream) {
+          samples.delete(IDBKeyRange.bound([old.stream], [old.stream, []]));
+        }
+        if (!stream) {
+          current.delete(login);
+          return;
+        }
+        current.put({ stream, observed: Math.max(observed, old?.observed ?? 0) }, login);
+        if (point) samples.put(point);
+        if (load) rows = samples.getAll(IDBKeyRange.bound([stream], [stream, []]));
       };
+      tx.oncomplete = () => resolve(rows?.result ?? null);
       tx.onabort = () => reject(tx.error || new Error("Storage is unavailable"));
     });
   }
 
+  // src/modules/history-options.ts
+  var CLEARED = ID + ".clearedAt";
+  function resetPoints(state) {
+    state.points = [];
+    state.cleared = true;
+    state.loaded = false;
+    state.generation = (state.generation ?? 0) + 1;
+    state.pending = null;
+  }
+  function csv(points) {
+    const lines = points.map((p) => [new Date(p.t).toISOString(), p.viewers, p.chat].join(","));
+    return ["time_utc,viewers,chat", ...lines, ""].join("\r\n");
+  }
+  function historyOptions(section, close, getState, refresh) {
+    const toggle = document.createElement("button");
+    toggle.className = "options";
+    toggle.textContent = "⋯";
+    toggle.setAttribute("aria-label", labels.actions);
+    toggle.title = labels.actions;
+    close.before(toggle);
+    const tools = document.createElement("div");
+    tools.className = "tools";
+    const download = document.createElement("button");
+    download.textContent = labels.export;
+    const clear = document.createElement("button");
+    clear.textContent = labels.clear;
+    const error = document.createElement("span");
+    error.setAttribute("role", "alert");
+    tools.append(download, clear, error);
+    section.append(tools);
+    function sync() {
+      if (tools.hidden) return;
+      download.disabled = !getState()?.points.length;
+    }
+    function show(open) {
+      tools.hidden = !open;
+      sync();
+      toggle.setAttribute("aria-expanded", String(open));
+      error.textContent = "";
+    }
+    show(false);
+    toggle.onclick = () => {
+      show(tools.hidden);
+      refresh();
+    };
+    download.onclick = () => {
+      const state = getState();
+      if (!state?.points.length) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([csv(state.points)], { type: "text/csv;charset=utf-8" }));
+      link.download = "ffz-extra-" + state.login + "-" + state.points[0].t + ".csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 3e4);
+    };
+    clear.onclick = async () => {
+      if (!window.confirm(labels.confirm)) return;
+      clear.disabled = true;
+      try {
+        await clearHistory();
+        const active = getState();
+        if (active) resetPoints(active);
+        show(false);
+        try {
+          localStorage.setItem(CLEARED, String(Date.now()));
+        } catch {
+        }
+      } catch {
+        error.textContent = labels.saveError;
+      } finally {
+        clear.disabled = false;
+        refresh();
+      }
+    };
+    return {
+      hide: () => show(false),
+      sync
+    };
+  }
+
+  // src/modules/timeline.ts
+  function timeline(points, left, right) {
+    const width = Math.max(0, right - left);
+    let duration = 0, count = 0;
+    for (let i = 1; i < points.length; i++) {
+      const delta = points[i].t - points[i - 1].t;
+      if (delta > GAP) count++;
+      else duration += delta;
+    }
+    const gapWidth = count ? duration ? Math.min(18, width * 0.32 / count) : width / count : 0;
+    const scale = duration ? (width - gapWidth * count) / duration : 0;
+    const positions = /* @__PURE__ */ new Map();
+    const breaks = [];
+    let pos = points.length === 1 ? left + width / 2 : left;
+    for (const [i, p] of points.entries()) {
+      if (i) {
+        const delta = p.t - points[i - 1].t;
+        if (delta > GAP) {
+          breaks.push({ center: pos + gapWidth / 2, duration: delta });
+          pos += gapWidth;
+        } else pos += delta * scale;
+      }
+      positions.set(p, pos);
+    }
+    function x(p) {
+      return positions.get(p);
+    }
+    function nearest(px) {
+      let low = 0, high = points.length - 1;
+      while (low < high) {
+        const mid = low + high >>> 1;
+        if (x(points[mid]) < px) low = mid + 1;
+        else high = mid;
+      }
+      const before = points[low - 1], after = points[low];
+      return before && px - x(before) < x(after) - px ? before : after;
+    }
+    function hit(px) {
+      const gap = breaks.find((b) => Math.abs(px - b.center) < gapWidth * 0.34);
+      return gap ? { gap } : { point: nearest(px) };
+    }
+    return { x, breaks, gapWidth, nearest, hit };
+  }
+
   // src/modules/history.css
-  var history_default = "* {\n  box-sizing: border-box;\n}\nsection {\n  background: var(--color-background-elevated-base, #1f1f23);\n  color: var(--color-text-base, #efeff1);\n  border-radius: 9px;\n  padding: 11px 16px 12px;\n  box-shadow:\n    0 5px 22px #0004,\n    0 0 0 1px #80808038;\n  font:\n    14px/1.4 Inter,\n    Arial,\n    sans-serif;\n  font-variant-numeric: tabular-nums;\n  user-select: none;\n}\nheader,\nnav,\nbutton {\n  display: flex;\n  align-items: center;\n}\nheader {\n  font-size: 15px;\n  font-weight: 600;\n  gap: 9px;\n}\ntime,\nsmall {\n  color: var(--color-text-alt-2, #adadb8);\n  font-size: 12px;\n  font-weight: 400;\n}\ntime {\n  margin-left: auto;\n}\nbutton {\n  background: none;\n  color: inherit;\n  border: none;\n  font: inherit;\n  padding: 0;\n  cursor: pointer;\n  gap: 6px;\n}\n.close {\n  justify-content: center;\n  width: 26px;\n  height: 26px;\n  border-radius: 4px;\n  font: 21px Arial;\n}\n.close:hover {\n  background: #8080803d;\n}\nnav {\n  flex-wrap: wrap;\n  gap: 4px 18px;\n  margin: 6px 0 10px;\n  font-size: 13px;\n}\nnav button {\n  padding: 3px 0;\n}\nnav i {\n  width: 9px;\n  height: 9px;\n  border-radius: 50%;\n}\nnav button[aria-pressed='false'] {\n  opacity: 0.55;\n  text-decoration: line-through;\n}\ncanvas {\n  display: block;\n  width: 100%;\n  height: 166px;\n  cursor: crosshair;\n  touch-action: pan-y;\n}\nsmall {\n  display: block;\n  text-align: center;\n  margin-top: 5px;\n}\nsmall:empty,\ncanvas[hidden] {\n  display: none;\n}\n@media (max-width: 380px) {\n  section {\n    padding: 10px;\n  }\n  nav {\n    gap: 4px 9px;\n    font-size: 12px;\n  }\n}\n";
+  var history_default = "* {\n  box-sizing: border-box;\n}\nsection {\n  background: #18181b;\n  color: #efeff1;\n  color-scheme: dark;\n  border-radius: 4px;\n  border: 1px solid #ffffff24;\n  padding: 10px 12px 12px;\n  box-shadow: 0 3px 10px #0006;\n  font:\n    14px/1.4 Inter,\n    Arial,\n    sans-serif;\n  font-variant-numeric: tabular-nums;\n  user-select: none;\n}\nheader,\nnav,\nbutton {\n  display: flex;\n  align-items: center;\n}\nheader {\n  padding-bottom: 6px;\n  border-bottom: 1px solid #ffffff24;\n  font-size: 14px;\n  font-weight: 600;\n  gap: 9px;\n}\ntime,\nsmall {\n  color: #adadb8;\n  font-size: 12px;\n  font-weight: 400;\n}\ntime {\n  margin-left: auto;\n}\nbutton {\n  background: none;\n  color: inherit;\n  border: none;\n  font: inherit;\n  padding: 0;\n  cursor: pointer;\n  gap: 6px;\n}\n.close {\n  justify-content: center;\n  width: 26px;\n  height: 26px;\n  border-radius: 4px;\n  font: 21px Arial;\n}\n.close:hover {\n  background: #8080803d;\n}\nnav {\n  flex-wrap: wrap;\n  gap: 4px 18px;\n  margin: 7px 0 10px;\n  font-size: 13px;\n}\nnav button {\n  padding: 3px 0;\n}\nnav i {\n  width: 9px;\n  height: 9px;\n  border-radius: 50%;\n}\nnav button[aria-pressed='false'] {\n  opacity: 0.55;\n  text-decoration: line-through;\n}\ncanvas {\n  display: block;\n  width: 100%;\n  height: 166px;\n  cursor: crosshair;\n  touch-action: pan-y;\n}\nsmall {\n  display: block;\n  text-align: center;\n  margin-top: 5px;\n}\nsmall:empty,\ncanvas[hidden] {\n  display: none;\n}\n@media (max-width: 380px) {\n  section {\n    padding: 10px;\n  }\n  nav {\n    gap: 4px 9px;\n    font-size: 12px;\n  }\n}\n\n.options {\n  font-size: 20px;\n  border-radius: 4px;\n  width: 26px;\n  height: 26px;\n  justify-content: center;\n}\n.options:hover,\n.options[aria-expanded='true'] {\n  background: #8080803d;\n}\n.tools:not([hidden]) {\n  margin-top: 10px;\n  padding-top: 9px;\n  border-top: 1px solid #80808044;\n  display: flex;\n  flex-wrap: wrap;\n  gap: 8px 16px;\n  font-size: 12px;\n}\n.tools [role='alert'] {\n  width: 100%;\n}\n.tools [role='alert']:empty {\n  display: none;\n}\n.tools button {\n  color: #bf94ff;\n}\n.tools button:last-of-type {\n  color: #ff8280;\n}\n.tools button:hover {\n  text-decoration: underline;\n}\n.tools button:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n";
 
   // src/modules/history.ts
   function popup(badge, getState) {
@@ -448,6 +999,7 @@
     const canvas = create(section, "canvas");
     canvas.setAttribute("role", "img");
     const note = create(section, "small");
+    const options2 = historyOptions(section, close, getState, () => resize());
     const context = canvas.getContext("2d");
     let pointer = null, pending = 0;
     const clock = (t, seconds) => new Date(t).toLocaleTimeString(locale, {
@@ -460,34 +1012,36 @@
       if (!host.isConnected) return;
       const state = getState();
       if (!state) return hide();
+      options2.sync();
       const points = state.points;
-      const rgb = getComputedStyle(section).backgroundColor.match(/[0-9.]+/g)?.map(Number);
-      const light = rgb && rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 > 146;
-      const colors = light ? ["#772ce8", "#00786c"] : ["#bf94ff", "#13d9bc"];
+      const colors = ["#bf94ff", "#13d9bc"];
       const last = points.at(-1);
-      note.textContent = state.error ? labels.retry : state.memory ? labels.memory : !last ? state.busy ? labels.loading : labels.unknown : points.length === 1 ? labels.first : "";
+      note.textContent = state.missing && state.missing >= 3 ? labels.unavailable : state.cleared && !last ? labels.cleared : state.error ? labels.retry : state.memory ? labels.memory : !last ? state.busy ? labels.loading : labels.unknown : "";
       canvas.hidden = !last;
       const width = canvas.clientWidth, height = canvas.clientHeight;
       const ctx = context, ratio = Math.min(devicePixelRatio || 1, 3);
       const from = points[0]?.t, span = last ? last.t - from : 0;
       const left = 48, right = width - 6, bottom = height - 26;
-      const x = (p) => span ? left + (p.t - from) / span * (right - left) : (left + right) / 2;
+      const { x, breaks, gapWidth, nearest, hit } = timeline(points, left, right);
       let selected = last;
       let guide = null;
+      let pause = 0;
       if (pointer !== null && span && width && last) {
-        guide = Math.max(left, Math.min(right, pointer));
-        const at = from + (guide - left) / (right - left) * span;
-        const rightIndex = points.findIndex((p) => p.t >= at);
-        const after = points[rightIndex] || last, before = points[rightIndex - 1] || after;
-        selected = at - before.t < after.t - at ? before : after;
-        if (after.t - before.t > GAP && Math.abs(selected.t - at) > PERIOD / 2)
-          selected = { t: at, chat: null, viewers: null };
-        guide = x(selected);
+        const { point, gap } = hit(pointer);
+        selected = point;
+        if (gap) {
+          pause = gap.duration;
+          guide = gap.center;
+        } else if (point) guide = x(point);
       }
-      stamp.textContent = selected ? clock(selected.t, true) : "";
+      if (pause) {
+        const seconds = Math.round(pause / 1e3);
+        const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map((n) => String(n).padStart(2, "0")).join(":");
+        stamp.textContent = labels.gap + " " + duration;
+      } else stamp.textContent = selected ? clock(selected.t, true) : "";
       series.forEach(({ dot, value, key }, i) => {
         dot.style.background = colors[i];
-        value.textContent = fmt((selected || state)[key]);
+        value.textContent = pause ? "—" : fmt((selected || state)[key]);
       });
       if (!width || !last) return;
       canvas.setAttribute(
@@ -522,11 +1076,37 @@
         ctx.fillRect(left, row, right - left, 1);
       }
       ctx.fillStyle = muted;
-      const intervals = span ? span < 18e4 ? 1 : width < 340 ? 2 : 3 : 0;
+      const intervals = span ? span < 18e4 || width < 265 ? 1 : width < 340 ? 2 : 3 : 0;
+      let previousEnd = left - 10;
       for (let i = 0; i <= intervals; i++) {
-        const t = from + span * i / (intervals || 1);
-        ctx.textAlign = !intervals ? "center" : i === 0 ? "left" : i === intervals ? "right" : "center";
-        ctx.fillText(clock(t, span < 18e4), x({ t }), height - 8);
+        const p = nearest(left + (right - left) * i / (intervals || 1));
+        const text = clock(p.t, span < 18e4);
+        const size = ctx.measureText(text).width;
+        const offset = !intervals ? x(p) - size / 2 : !i ? left : i === intervals ? right - size : x(p) - size / 2;
+        if (i && i !== intervals && (offset < previousEnd + 8 || offset + size > right - size - 8))
+          continue;
+        ctx.textAlign = "left";
+        ctx.fillText(text, offset, height - 8);
+        previousEnd = offset + size;
+      }
+      if (breaks.length) {
+        ctx.strokeStyle = muted;
+        ctx.lineWidth = 1.4;
+        for (const { center } of breaks) {
+          if (gapWidth < 8) {
+            ctx.fillRect(center - 0.5, bottom - 2, 1, 5);
+            continue;
+          }
+          const d = gapWidth < 13 ? 1.35 : 2.3;
+          ctx.beginPath();
+          for (const row of [bottom, (bottom + 10) / 2]) {
+            for (const dx of [-d, d]) {
+              ctx.moveTo(center + dx - d * 0.7, row + 4);
+              ctx.lineTo(center + dx + d * 0.7, row - 4);
+            }
+          }
+          ctx.stroke();
+        }
       }
       if (guide !== null) {
         ctx.fillStyle = "#8c8c9790";
@@ -596,6 +1176,8 @@
     };
     const observer = new ResizeObserver(resize);
     function hide() {
+      if (!host.isConnected) return;
+      options2.hide();
       observer.disconnect();
       host.remove();
       badge.setAttribute("aria-expanded", "false");
@@ -653,24 +1235,28 @@
       current = null;
       panel.hide();
       badge.remove();
+      watch();
     }
     function render(s) {
       const alt = document.querySelector(alternative);
       const node = document.querySelector(native);
       const target = [alt, node].find((el) => el?.getClientRects().length);
-      if (!target) {
+      if (!target || !settings.get(ENABLED)) {
         badge.remove();
+        watch();
         panel.hide();
         return;
       }
       if (target === alt) {
         if (badge.parentNode !== alt) alt.append(badge);
       } else if (target.nextSibling !== badge) target.after(badge);
+      watch();
       const label = "(" + (s.chat == null && !s.answered ? "…" : fmt(s.chat)) + ")";
       if (badge.textContent !== label) badge.textContent = label;
       let tip = valid(s.chat) ? labels.chatCount + fmt(s.chat) : s.answered ? labels.noChat : labels.query;
       if (valid(s.chat) && valid(s.viewers) && s.viewers > 0)
         tip += labels.ratio + (100 * s.chat / s.viewers).toLocaleString(locale, { maximumFractionDigits: 1 }) + " %";
+      if ((s.missing ?? 0) >= 3) tip = labels.unavailable;
       if (s.history) tip += labels.open;
       if (s.mode === "poll") tip += labels.poll;
       if (s.mode === "event") tip += labels.events;
@@ -678,7 +1264,7 @@
       panel.position();
     }
     function active(s) {
-      return current === s && s.login === channel() && settings.get(ENABLED) && s.history === (settings.get(HISTORY) !== false);
+      return current === s && s.login === channel() && (settings.get(ENABLED) || s.history) && s.history === (settings.get(HISTORY) !== false);
     }
     function allowed(s) {
       return active(s) && (!document.hidden || s.history && settings.get(BACKGROUND) !== false);
@@ -695,9 +1281,21 @@
           event.trusted ? 0 : 450
         );
     }
-    async function tick() {
+    let checked = null;
+    async function checkWithoutBadge(login, client) {
+      try {
+        if (!await hasCachedStream(login) || channel() !== login || checked !== login) return;
+        const start = Date.now();
+        const stream = await broadcastStatus(client, login);
+        if (stream !== void 0 && checked === login && channel() === login)
+          await updateBroadcast(login, stream, start);
+      } catch {
+      }
+    }
+    function activeChannel() {
       const login = channel(), history = settings.get(HISTORY) !== false;
-      if (!login || !settings.get(ENABLED)) return reset();
+      if (checked !== login) checked = null;
+      if (!login || !settings.get(ENABLED) && !history) return current ? reset() : void 0;
       if (current && (current.login !== login || current.history !== history)) reset();
       if (document.hidden && (!history || settings.get(BACKGROUND) === false)) {
         if (current) {
@@ -709,7 +1307,17 @@
         return;
       }
       const onPage = document.querySelector(native + ", " + alternative);
-      if (!onPage && !(current?.stream && history && document.hidden)) return reset();
+      if (!onPage && !(current?.stream && history && document.hidden)) {
+        if (history && !document.hidden && navigator.onLine && checked !== login) {
+          const client = ffz.resolve("site.apollo")?.client;
+          if (client?.query) {
+            checked = login;
+            void checkWithoutBadge(login, client);
+          }
+        }
+        return reset();
+      }
+      checked = null;
       if (!current && !document.hidden && ![document.querySelector(native), document.querySelector(alternative)].some(
         (el) => el?.getClientRects().length
       ))
@@ -732,14 +1340,14 @@
         if (history) badge.setAttribute("aria-haspopup", "dialog");
         else badge.removeAttribute("aria-haspopup");
       }
-      const s = current;
-      const now = Date.now();
-      if (!navigator.onLine) return;
+      return current;
+    }
+    function prepare(s, now) {
       if (s.paused || s.next && now - s.next > PERIOD && !s.busy) {
         s.chat = null;
         s.answered = false;
       }
-      s.listener ??= listenPlayback(s, (event2) => queueEvent(s, event2));
+      s.listener ??= listenPlayback(s, (event) => queueEvent(s, event));
       s.listener.maintain();
       if (s.paused) {
         s.paused = false;
@@ -747,6 +1355,12 @@
         s.started = now;
       }
       if (!document.hidden) render(s);
+    }
+    function tick() {
+      const s = activeChannel();
+      if (!s || !navigator.onLine) return;
+      const now = Date.now();
+      prepare(s, now);
       if (s.busy || s.flush || !s.pending && now < s.next) return;
       const client = ffz.resolve("site.apollo")?.client;
       if (!client?.query) {
@@ -754,10 +1368,20 @@
         if (now - s.waitingSince > 12e3) {
           s.answered = true;
           s.chat = null;
+          s.error = true;
+          if (now - s.waitingSince >= GAP) s.missing = 3;
+          if (!document.hidden) {
+            render(s);
+            panel.refresh();
+          }
         }
         return;
       }
       s.waitingSince = null;
+      void fetchSample(s, client, now);
+    }
+    async function fetchSample(s, client, now) {
+      const history = s.history;
       let event = s.pending;
       s.pending = null;
       if (event && now - event.at > PERIOD) event = null;
@@ -772,45 +1396,17 @@
         s.answered = true;
         s.error = !valid(result.chat);
         s.errors = 0;
+        s.missing = s.error ? (s.missing ?? 0) + 1 : 0;
         s.mode = event ? "event" : now - s.started >= GAP ? "poll" : "start";
         s.next = s.error || s.mode === "poll" || history && !result.stream ? now + PERIOD : now + GAP;
-        if (!history) return;
-        if (!result.stream) {
-          s.stream = null;
-          s.points = [];
-          s.loaded = false;
-          return;
-        }
-        const p = { ...result, stream: result.stream, slot: slotFor(result.t, event?.server) };
-        if (s.stream !== p.stream) {
-          s.points = [];
-          s.stream = p.stream;
-          s.loaded = false;
-        }
-        if (!valid(p.chat) && !valid(p.viewers)) return;
-        s.points = s.points.filter((q) => q.slot !== p.slot && q.t >= p.t - KEEP);
-        s.points.push(p);
-        s.points.sort((a, b) => a.t - b.t);
-        if (!document.hidden) {
-          render(s);
-          panel.refresh();
-        }
-        if (!s.memory) {
-          try {
-            const saved = await persist(p, !s.loaded);
-            if (saved) s.points = saved.sort((a, b) => a.t - b.t);
-            s.loaded = true;
-          } catch (err) {
-            s.memory = true;
-            console.warn("[FFZ Extra] Keeping history in memory", String(err));
-          }
-        }
+        if (history) await record(s, result, event, generation, now);
       } catch (err) {
         if (!allowed(s) || generation !== s.generation) return;
         if (!s.error) console.warn("[FFZ Extra]", String(err));
         s.answered = true;
         s.chat = null;
         s.error = true;
+        s.missing = (s.missing ?? 0) + 1;
         s.next = Date.now() + Math.min(PERIOD, 5e3 * 2 ** Math.min(s.errors++, 3));
       } finally {
         s.busy = false;
@@ -823,8 +1419,51 @@
         }
       }
     }
+    async function record(s, result, event, generation, observed) {
+      if (result.stream === void 0) return;
+      if (result.stream === null) {
+        s.stream = null;
+        s.points = [];
+        s.loaded = false;
+        if (!s.memory) {
+          try {
+            await updateBroadcast(s.login, null, observed);
+          } catch {
+            s.memory = true;
+          }
+        }
+        return;
+      }
+      const p = { ...result, stream: result.stream, slot: slotFor(result.t, event?.server) };
+      if (s.stream !== p.stream) {
+        s.points = [];
+        s.stream = p.stream;
+        s.loaded = false;
+      }
+      if (!valid(p.chat) && !valid(p.viewers)) return;
+      s.cleared = false;
+      s.points = s.points.filter((q) => q.slot !== p.slot);
+      s.points.push(p);
+      s.points.sort((a, b) => a.t - b.t);
+      if (!document.hidden) {
+        render(s);
+        panel.refresh();
+      }
+      if (!s.memory) {
+        try {
+          const saved = await updateBroadcast(s.login, p.stream, observed, p, !s.loaded);
+          if (generation !== s.generation) return;
+          if (saved) s.points = saved.sort((a, b) => a.t - b.t);
+          s.loaded = true;
+        } catch (err) {
+          s.memory = true;
+          console.warn("[FFZ Extra] Keeping history in memory", String(err));
+        }
+      }
+    }
     function reconnect(e) {
       if (e?.type === "pageshow" && !e.persisted) return;
+      checked = null;
       if (current) {
         current.generation = (current.generation || 0) + 1;
         current.pending = null;
@@ -847,21 +1486,54 @@
         panel.refresh();
       }
     }
-    const interval = setInterval(tick, 1e3);
+    function storage(event) {
+      if (!current || event.key !== CLEARED) return;
+      resetPoints(current);
+      panel.refresh();
+    }
+    const observer = new MutationObserver(() => {
+      if (!badge.isConnected) tick();
+    });
+    let watched = null;
+    function watch() {
+      if (watched === badge.parentNode) return;
+      observer.disconnect();
+      watched = badge.parentNode;
+      if (watched) observer.observe(watched, { childList: true });
+    }
+    let timer;
+    const navigation = window.navigation;
+    function check() {
+      const dueNow = current && current.next > 0 && current.next <= Date.now();
+      tick();
+      const recovering = dueNow || current?.waitingSince != null && Date.now() - current.waitingSince < 15e3;
+      const delay = document.hidden ? 15e3 : recovering ? 1e3 : 5e3;
+      const due = current && current.next > Date.now() ? current.next - Date.now() : delay;
+      timer = window.setTimeout(check, Math.min(delay, Math.max(100, due)));
+    }
+    window.addEventListener("storage", storage);
+    navigation?.addEventListener("currententrychange", tick);
     document.addEventListener("visibilitychange", tick);
     window.addEventListener("popstate", tick);
     window.addEventListener("offline", offline);
     window.addEventListener("online", reconnect);
     window.addEventListener("pageshow", reconnect);
-    tick();
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", tick);
-      window.removeEventListener("popstate", tick);
-      window.removeEventListener("offline", offline);
-      window.removeEventListener("online", reconnect);
-      window.removeEventListener("pageshow", reconnect);
-      reset();
+    check();
+    return {
+      tick,
+      stop() {
+        checked = null;
+        clearTimeout(timer);
+        observer.disconnect();
+        window.removeEventListener("storage", storage);
+        navigation?.removeEventListener("currententrychange", tick);
+        document.removeEventListener("visibilitychange", tick);
+        window.removeEventListener("popstate", tick);
+        window.removeEventListener("offline", offline);
+        window.removeEventListener("online", reconnect);
+        window.removeEventListener("pageshow", reconnect);
+        reset();
+      }
     };
   }
 
@@ -880,44 +1552,106 @@
       if (found) profile.set(marker, true);
     }
   }
+  function category(light) {
+    return [
+      "Add-Ons",
+      NAME,
+      {
+        key: light ? "ambient" : "statistics",
+        title: light ? labels.ambientGroup : labels.countsGroup,
+        page: true
+      }
+    ];
+  }
+  var options = [
+    ["method", labels.method, labels.methodInfo, 0, [0, 1, 2], ""],
+    ["smooth", labels.smooth, labels.smoothInfo, 70, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], "%"],
+    ["blur", labels.blur, labels.blurInfo, 48, [0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64], " px"],
+    ["dim", labels.dim, labels.dimInfo, 60, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], "%"],
+    [
+      "saturation",
+      labels.saturation,
+      labels.saturationInfo,
+      75,
+      [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200],
+      "%"
+    ],
+    ["fps", labels.frameRate, labels.rateInfo, 15, [0, 10, 15, 24, 30, 60], " FPS"]
+  ];
   function register(FFZ, ffz) {
     class Extra extends FFZ.utilities.addon.Addon {
-      stopCounter;
+      counter;
+      stopAmbient;
+      running = false;
+      ambient(enabled) {
+        this.stopAmbient?.();
+        this.stopAmbient = void 0;
+        if (!enabled || !this.running) return;
+        const [method, smooth, blur, dim, saturation, fps] = options.map(
+          ([name2, , , fallback, values]) => {
+            const current = this.settings.get(AMBIENT + "." + name2);
+            return typeof current === "number" && values.some((n) => n === current) ? current : fallback;
+          }
+        );
+        this.stopAmbient = startAmbient({ method, smooth, blur, dim, saturation, fps });
+      }
       constructor(...args) {
         super(...args);
-        this.settings.add(ENABLED, {
-          default: true,
-          ui: {
-            path: "Add-Ons > FFZ Extra >> Twitch",
-            title: labels.enable,
-            description: labels.enableInfo,
-            component: "setting-check-box"
-          }
-        });
-        for (const [key, title, description] of [
+        const switches = [
+          [ENABLED, labels.enable, labels.enableInfo],
           [HISTORY, labels.record, labels.recordInfo],
-          [BACKGROUND, labels.background, labels.backgroundInfo]
-        ])
+          [BACKGROUND, labels.background, labels.backgroundInfo],
+          [AMBIENT, labels.ambient, labels.ambientInfo]
+        ];
+        for (const [sort, [key, title, description]] of switches.entries()) {
           this.settings.add(key, {
             default: true,
+            changed: (value) => {
+              if (key === AMBIENT) this.ambient(!!value);
+              else this.counter?.tick();
+            },
             ui: {
-              path: "Add-Ons > FFZ Extra >> Twitch",
+              path_tokens: category(key === AMBIENT),
               title,
               description,
+              sort: key === AMBIENT ? 0 : sort,
               component: "setting-check-box"
             }
           });
+        }
+        for (const [i, [name2, title, description, initial, values, unit]] of options.entries()) {
+          this.settings.add(AMBIENT + "." + name2, {
+            default: initial,
+            changed: () => this.ambient(!!this.settings.get(AMBIENT)),
+            ui: {
+              path_tokens: category(true),
+              title,
+              description,
+              sort: i + 1,
+              component: "setting-select-box",
+              data: values.map((value) => ({
+                value,
+                title: name2 === "method" ? labels.methods[value] : name2 === "fps" && !value ? labels.original : value + unit
+              }))
+            }
+          });
+        }
         this.enable();
       }
       onEnable() {
-        migratePreferences(ffz.settings);
-        this.stopCounter = startCounter(ffz, this.settings);
+        if (!preview) migratePreferences(ffz.settings);
+        this.running = true;
+        this.counter = startCounter(ffz, this.settings);
+        this.ambient(!!this.settings.get(AMBIENT));
       }
       onDisable() {
-        this.stopCounter?.();
+        this.running = false;
+        this.ambient(false);
+        this.counter?.stop();
+        this.counter = void 0;
       }
     }
-    Extra.register(ID, { name: "FFZ Extra", description: labels.description });
+    Extra.register(ID, { name: NAME, description: labels.description });
   }
   var attempts = 0;
   function init() {

@@ -1,0 +1,274 @@
+import { expect, test } from '@playwright/test';
+
+declare const process: { env: { CHROMIUM_PATH?: string } };
+test.use({
+  launchOptions: {
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+    args: ['--disable-gpu', '--disable-accelerated-video-decode'],
+  },
+});
+test('holds paused lighting, adapts to resize and stops on disable or exact fit', async ({ page }) => {
+  const issues: string[] = [];
+  page.on('pageerror', (error) => issues.push(error.message));
+  await page.route('**/*', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<main><div class="video-player__container" style="height:360px;width:800px;background:black"><video muted style="display:block;width:100%;height:100%;object-fit:contain"></video></div></main>',
+    }),
+  );
+  await page.goto('https://www.twitch.tv/example');
+  await page.evaluate(async () => {
+    const w = window as unknown as Record<string, unknown>;
+    const settingsMap = new Map<string, boolean | number>();
+    const changes = new Map<string, (value: boolean | number) => void>();
+    w.setOption = (name: string, value: boolean | number) => {
+      const key = 'ffz-extra.ambient' + (name ? '.' + name : '');
+      settingsMap.set(key, value);
+      changes.get(key)!(value);
+    };
+    const settings = {
+      get: (k: string) => settingsMap.get(k),
+      add: (k: string, d: { default: boolean | number; changed: (b: boolean | number) => void }) => {
+        settingsMap.set(k, k.endsWith('.chatters') ? false : d.default);
+        changes.set(k, d.changed);
+      },
+    };
+    w.FrankerFaceZ = {
+      get: () => ({ settings, addons: {}, resolve: () => null }),
+      utilities: {
+        addon: {
+          Addon: class {
+            settings = settings;
+            static register() {
+              new this();
+            }
+            enable() {
+              (this as unknown as { onEnable(): void }).onEnable();
+            }
+          },
+        },
+      },
+    };
+    const video = document.querySelector('video')!;
+    const source = document.createElement('canvas');
+    source.width = 640;
+    source.height = 360;
+    const ctx = source.getContext('2d')!;
+    const draw = () => {
+      ctx.fillStyle = w.flash ? '#ff2020' : '#1540ff';
+      ctx.fillRect(0, 0, 320, 360);
+      ctx.fillStyle = '#ff2010';
+      ctx.fillRect(320, 0, 320, 360);
+      ctx.fillStyle = 'white';
+      ctx.fillRect(160, 60, 320, 240);
+      ctx.fillStyle = '#00ff00';
+      for (const x of [0, 630]) ctx.fillRect(x, 0, 10, 360);
+      for (const y of [0, 350]) ctx.fillRect(0, y, 640, 10);
+    };
+    draw();
+    setInterval(draw, 33);
+    video.srcObject = source.captureStream(30);
+    video.muted = true;
+    await video.play();
+    const proto = CanvasRenderingContext2D.prototype;
+    const original = proto.drawImage;
+    let samples = 0;
+    proto.drawImage = function (this: CanvasRenderingContext2D, ...args: Parameters<typeof original>) {
+      if (args[0] === video) document.documentElement.dataset.frames = String(++samples);
+      original.apply(this, args);
+    } as typeof original;
+  });
+  await page.addScriptTag({ path: 'dist/ffz-extra.user.js' });
+  const strips = page.locator('canvas[data-ffz-ambient]');
+  const stage = page.locator('.video-player__container');
+  await expect(strips).toHaveCount(2);
+  const option = (name: string, value: number | boolean) =>
+    page.evaluate(([k, v]) => (window as any).setOption(k, v), [name, value]);
+  await expect(strips.first()).toHaveCSS('filter', 'blur(48px) brightness(0.4) saturate(0.75)');
+  await option('blur', 0);
+  await option('dim', 0);
+  await option('saturation', 100);
+  await option('smooth', 50);
+  await expect(strips.first()).toHaveCSS('width', '80px');
+  await expect(strips.last()).toHaveCSS('pointer-events', 'none');
+  const samples = async () => Number(await page.locator('html').getAttribute('data-frames'));
+  await expect.poll(samples).toBeGreaterThan(2);
+  const colors = await strips.evaluateAll((els) =>
+    els.map((node) =>
+      Array.from((node as HTMLCanvasElement).getContext('2d')!.getImageData(30, 140, 1, 1).data),
+    ),
+  );
+  expect(colors[0][2]).toBeGreaterThan(colors[0][0] + 45);
+  expect(colors[1][0]).toBeGreaterThan(colors[1][2] + 45);
+  const edges = () =>
+    strips.evaluateAll((els) =>
+      els.map((el, i) => {
+        const canvas = el as HTMLCanvasElement;
+        const ctx = canvas.getContext('2d')!;
+        const vertical = canvas.width < canvas.height;
+        const length = vertical ? canvas.width : canvas.height;
+        const green = [0, 9, 10, 20].map((distance) => {
+          const p = i ? distance : length - 1 - distance;
+          return ctx.getImageData(vertical ? p : 140, vertical ? 140 : p, 1, 1).data[1] > 170;
+        });
+        return [canvas.width, canvas.height, green];
+      }),
+    );
+  await expect(strips.first()).toHaveCSS('filter', 'none');
+  // Zoom leaves the green marker on the outer boundary, with no flip.
+  expect(await edges()).toEqual(Array(2).fill([80, 360, [false, false, false, false]]));
+  const outside = () =>
+    strips.evaluateAll((els) =>
+      els.map((el, i) => {
+        const c = el as HTMLCanvasElement;
+        const ctx = c.getContext('2d')!;
+        return (
+          (c.width < c.height
+            ? ctx.getImageData(i ? c.width - 2 : 1, 140, 1, 1)
+            : ctx.getImageData(140, i ? c.height - 2 : 1, 1, 1)
+          ).data[1] > 170
+        );
+      }),
+    );
+  expect(await outside()).toEqual([true, true]);
+  const method = async (value: number) => {
+    await option('method', value);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+  };
+  await option('fps', 10);
+  await method(0);
+  // A scene change must produce intermediate display values between video samples.
+  const changes = await page.evaluate(async () => {
+    const w = window as any;
+    const ctx = document.querySelector<HTMLCanvasElement>('canvas[data-ffz-ambient]')!.getContext('2d')!;
+    const frames = new Map<string, Set<number>>();
+    w.flash = true;
+    const start = performance.now();
+    while (performance.now() - start < 1250) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const value = ctx.getImageData(30, 140, 1, 1).data[0];
+      const key = document.documentElement.dataset.frames!;
+      if (!frames.has(key)) frames.set(key, new Set());
+      if (value > 32 && value < 230) frames.get(key)!.add(value);
+    }
+    return [
+      Math.max(...Array.from(frames.values(), (s) => s.size)),
+      ctx.getImageData(30, 140, 1, 1).data[0],
+    ];
+  });
+  expect(changes[0]).toBeGreaterThan(1);
+  expect(changes[1]).toBeGreaterThan(230);
+  await option('smooth', 0);
+  await method(1);
+  expect(await edges()).toEqual(Array(2).fill([80, 360, [true, true, true, true]]));
+  await method(2);
+  expect(await edges()).toEqual(Array(2).fill([80, 360, [true, true, false, false]]));
+  // Resize to half scale. The 10px edge must become 5px in a 55px bar.
+  await stage.evaluate((e) => {
+    e.style.width = '430px';
+    e.style.height = '180px';
+  });
+  await expect(strips.first()).toHaveCSS('width', '55px');
+  const scaled = await strips.evaluateAll((els) =>
+    els.map((el, i) => {
+      const ctx = (el as HTMLCanvasElement).getContext('2d')!;
+      return [0, 4, 5, 10].map((n) => ctx.getImageData(i ? n : 54 - n, 80, 1, 1).data[1] > 170);
+    }),
+  );
+  expect(scaled).toEqual([
+    [true, true, false, false],
+    [true, true, false, false],
+  ]);
+  await stage.evaluate((e) => {
+    e.style.width = '800px';
+    e.style.height = '360px';
+  });
+  await expect(strips.first()).toHaveCSS('width', '80px');
+  await option('blur', 12);
+  await option('dim', 40);
+  await option('saturation', 125);
+  await option('fps', 30);
+  await expect(strips.first()).toHaveCSS('filter', 'blur(12px) brightness(0.6) saturate(1.25)');
+  await expect(strips.first().locator('..')).toHaveCSS('width', '80px');
+  await expect(strips.first().locator('..')).toHaveCSS('overflow', 'hidden');
+  await option('blur', 0);
+  await stage.evaluate((e) => (e.style.width = '640px'));
+  await expect(strips).toHaveCount(0);
+  const previous = await samples();
+  await page.waitForTimeout(320);
+  expect(await samples()).toBe(previous);
+  await stage.evaluate((e) => (e.style.height = '480px'));
+  await expect(strips).toHaveCount(2);
+  await expect(strips.first()).toHaveCSS('height', '60px');
+  expect(await edges()).toEqual(Array(2).fill([640, 60, [true, true, false, false]]));
+  await method(0);
+  expect(await outside()).toEqual([true, true]);
+  expect(await edges()).toEqual(Array(2).fill([640, 60, [false, false, false, false]]));
+  await method(1);
+  expect(await edges()).toEqual(Array(2).fill([640, 60, [true, true, true, true]]));
+  await option('smooth', 70);
+  await option('blur', 48);
+  await page.locator('video').evaluate((v) => (v as HTMLVideoElement).pause());
+  await expect(strips).toHaveCount(2);
+  await expect(strips.first()).toHaveCSS('filter', /blur\(48px\)/);
+  const frozen = async () => {
+    await page.waitForTimeout(150);
+    const n = await samples();
+    await page.waitForTimeout(310);
+    expect(await samples()).toBe(n);
+    await expect(strips).toHaveCount(2);
+    expect(
+      await strips
+        .first()
+        .evaluate((el) =>
+          Array.from(
+            (el as HTMLCanvasElement).getContext('2d')!.getImageData(155, 155, 1, 1).data.slice(0, 3),
+          ).some((n) => n > 60),
+        ),
+    ).toBe(true);
+  };
+  await frozen();
+  await stage.evaluate((e) => {
+    e.style.height = '360px';
+    e.style.width = '800px';
+  });
+  await expect(strips.first().locator('..')).toHaveCSS('width', '80px');
+  await frozen();
+  await option('', false);
+  await expect(strips).toHaveCount(0);
+  await option('', true);
+  await expect(strips).toHaveCount(2);
+  await option('blur', 16);
+  await expect(strips.first()).toHaveCSS('filter', /blur\(16px\)/);
+  await frozen();
+  const held = await samples();
+  await page.locator('video').evaluate((v) => (v as HTMLVideoElement).play());
+  await expect.poll(samples).toBeGreaterThan(held + 12);
+  await expect(strips).toHaveCount(2);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(strips).toHaveCount(0);
+  const hiddenSamples = await samples();
+  await page.waitForTimeout(250);
+  expect(await samples()).toBe(hiddenSamples);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(strips).toHaveCount(2);
+  await page.locator('video').evaluate((v) => (v.style.objectFit = 'cover'));
+  await expect(strips).toHaveCount(0);
+  await page.locator('video').evaluate((v) => (v.style.objectFit = 'contain'));
+  await expect(strips).toHaveCount(2);
+  await option('', false);
+  await expect(strips).toHaveCount(0);
+  await expect(stage).toHaveCSS('position', 'static');
+  expect(issues).toEqual([]);
+});
