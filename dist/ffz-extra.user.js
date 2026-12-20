@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FFZ Extra
 // @namespace    https://github.com/sweatheartzx/ffz-extra
-// @version      0.4.2
+// @version      0.4.3
 // @description  Extra features and tweaks for Twitch.
 // @homepageURL  https://github.com/sweatheartzx/ffz-extra
 // @updateURL    https://raw.githubusercontent.com/sweatheartzx/ffz-extra/main/dist/ffz-extra.meta.js
@@ -38,8 +38,10 @@
     countsGroup: "Viewer statistics",
     ambientGroup: "Ambient lighting",
     method: "Lighting method",
-    methodInfo: "Fill the bars with a zoomed view of the frame, stretched edges or a mirror image.",
-    methods: ["Scale to fill", "Stretch edges", "Mirror"],
+    methodInfo: "Fill the bars with a zoomed frame, stretched edges, or a soft glow that fades away from the video.",
+    methods: { 0: "Scale to fill", 1: "Stretch edges", 3: "Diffused glow" },
+    falloff: "Glow falloff",
+    falloffInfo: "Controls how much Diffused glow dims toward the edge of the player. At 0% the gradient is off, and at 100% the glow fades to black.",
     smooth: "Transition smoothing",
     smoothInfo: "Higher values make color changes more gradual, especially when the scene cuts.",
     gap: "Gap",
@@ -93,8 +95,10 @@
     countsGroup: "Статистика онлайна",
     ambientGroup: "Фоновая подсветка",
     method: "Метод подсветки",
-    methodInfo: "Масштабирование увеличивает весь кадр, растягивание продолжает цвета по краям, а отражение создаёт зеркальную копию.",
-    methods: ["Масштабирование", "Растягивание краёв", "Зеркальное отражение"],
+    methodInfo: "Масштабирование увеличивает кадр, растягивание продолжает цвета по краям, а рассеянное свечение мягко затухает по мере удаления от видео.",
+    methods: { 0: "Масштабирование", 1: "Растягивание краёв", 3: "Рассеянное свечение" },
+    falloff: "Затухание свечения",
+    falloffInfo: "Действует в режиме «Рассеянное свечение». При 0% яркость не ослабевает к краю плеера, при 100% свечение затухает до чёрного.",
     smooth: "Плавность переходов",
     smoothInfo: "Чем выше значение, тем плавнее подсветка меняет цвет при резкой смене сцен.",
     gap: "Пауза",
@@ -171,6 +175,10 @@
 
   // src/modules/ambient.ts
   var PLAYER = '.video-player__container, .video-player, [data-a-target="video-player"], .video-ref';
+  var GLOW_SAMPLES = 128;
+  var GLOW_DEPTH = 24;
+  var FADE_SETTING = "player.fade-pause-buffer";
+  var DIFFUSED_GLOW = 3;
   function bars(width, height, vw, vh) {
     if (!(width > 0 && height > 0 && vw > 0 && vh > 0)) return null;
     const scale = Math.min(width / vw, height / vh);
@@ -203,30 +211,11 @@
     }
     return null;
   }
-  function slices(origin, length, span, source, pixels) {
-    const result = [];
-    for (let tile = Math.floor(origin / span); tile < Math.ceil((origin + length) / span); tile++) {
-      const a = Math.max(tile * span, origin);
-      const b = Math.min((tile + 1) * span, origin + length);
-      const start = Math.round((a - origin) * pixels / length);
-      const end = Math.round((b - origin) * pixels / length);
-      if (end <= start) continue;
-      const flip = tile % 2 !== 0;
-      result.push({
-        source: Math.max(0, (flip ? (tile + 1) * span - b : a - tile * span) * source / span),
-        extent: (b - a) * source / span,
-        offset: flip ? end : start,
-        pixels: end - start,
-        direction: flip ? -1 : 1
-      });
-    }
-    return result;
-  }
   function edgeSlices(origin, length, span, source, pixels) {
     const start = Math.min(pixels, Math.max(0, Math.round(-origin * pixels / length)));
     const end = Math.min(pixels, Math.max(0, Math.round((span - origin) * pixels / length)));
     const result = [];
-    if (start > 0) result.push({ source: 0, extent: 1, offset: 0, pixels: start, direction: 1 });
+    if (start > 0) result.push({ source: 0, extent: 1, offset: 0, pixels: start });
     if (end > start) {
       const a = Math.max(origin, 0);
       const b = Math.min(span, origin + length);
@@ -234,12 +223,11 @@
         source: a * source / span,
         extent: (b - a) * source / span,
         offset: start,
-        pixels: end - start,
-        direction: 1
+        pixels: end - start
       });
     }
     if (end < pixels)
-      result.push({ source: source - 1, extent: 1, offset: end, pixels: pixels - end, direction: 1 });
+      result.push({ source: source - 1, extent: 1, offset: end, pixels: pixels - end });
     return result;
   }
   function blendWeight(elapsed, smooth) {
@@ -287,32 +275,100 @@
       else host.prepend(first, second);
     }
   }
+  function glowMask(sides, far) {
+    const direction = sides ? far ? "right" : "left" : far ? "bottom" : "top";
+    return `linear-gradient(to ${direction}, black, rgba(0,0,0,var(--ffz-extra-glow-edge-opacity)))`;
+  }
+  function paintGlow(ctx, frame, sides, far, padding) {
+    const { width, height } = frame;
+    const x = sides ? 0 : padding;
+    const y = sides ? padding : 0;
+    const stripWidth = sides ? 1 : GLOW_SAMPLES;
+    const stripHeight = sides ? GLOW_SAMPLES : 1;
+    const quarterWidth = width / 4;
+    const quarterHeight = height / 4;
+    const edgeX = sides && far ? width - quarterWidth : 0;
+    const edgeY = !sides && far ? height - quarterHeight : 0;
+    ctx.drawImage(
+      frame,
+      edgeX,
+      edgeY,
+      sides ? quarterWidth : width,
+      sides ? height : quarterHeight,
+      x,
+      y,
+      stripWidth,
+      stripHeight
+    );
+    ctx.globalAlpha = 0.2;
+    ctx.drawImage(
+      frame,
+      sides ? quarterWidth : 0,
+      sides ? 0 : quarterHeight,
+      sides ? width / 2 : width,
+      sides ? height : height / 2,
+      x,
+      y,
+      stripWidth,
+      stripHeight
+    );
+    ctx.globalAlpha = 1;
+    if (padding && sides) {
+      ctx.drawImage(ctx.canvas, 0, y, 1, 1, 0, 0, 1, padding);
+      ctx.drawImage(ctx.canvas, 0, y + stripHeight - 1, 1, 1, 0, y + stripHeight, 1, padding);
+    } else if (padding) {
+      ctx.drawImage(ctx.canvas, x, 0, 1, 1, 0, 0, padding, 1);
+      ctx.drawImage(ctx.canvas, x + stripWidth - 1, 0, 1, 1, x + stripWidth, 0, padding, 1);
+    }
+  }
   function lighting(video, parent, geometry, options2) {
     const { sides, size } = geometry;
     const { method, smooth, blur, dim, saturation, fps } = options2;
     const width = parent.clientWidth, height = parent.clientHeight;
     const vw = video.videoWidth, vh = video.videoHeight;
+    let sample2;
+    if (method === DIFFUSED_GLOW) {
+      const frame = document.createElement("canvas");
+      frame.width = sides ? GLOW_DEPTH : GLOW_SAMPLES;
+      frame.height = sides ? GLOW_SAMPLES : GLOW_DEPTH;
+      const ctx = frame.getContext("2d", { alpha: false });
+      if (!ctx) return;
+      ctx.imageSmoothingQuality = "high";
+      sample2 = ctx;
+    }
     const scale = method === 0 ? Math.max(width / vw, height / vh) : Math.min(width / vw, height / vh);
-    const mapAxis = method === 2 ? slices : edgeSlices;
     const ratio = window.devicePixelRatio || 1;
     const pad = Math.ceil(blur * 3);
     const w = sides ? size : width, h = sides ? height : size;
+    const glowPadding = sample2 ? Math.ceil(pad * GLOW_SAMPLES / (sides ? h : w)) : 0;
     const filters = [
       blur && "blur(" + blur + "px)",
       dim && "brightness(" + (100 - dim) + "%)",
       saturation !== 100 && "saturate(" + saturation + "%)"
     ].filter(Boolean).join(" ") || "none";
+    function resizeCanvas(canvas, width2, height2) {
+      const padX = sample2 && !sides ? glowPadding * width2 / GLOW_SAMPLES : pad;
+      const padY = sample2 && sides ? glowPadding * height2 / GLOW_SAMPLES : pad;
+      canvas.style.left = -padX + "px";
+      canvas.style.top = -padY + "px";
+      canvas.style.width = width2 + 2 * padX + "px";
+      canvas.style.height = height2 + 2 * padY + "px";
+    }
     const strips = [false, true].map((far) => {
       const clip = document.createElement("div");
       clip.setAttribute("aria-hidden", "true");
+      clip.dataset.ffzAmbientClip = ID;
       const edge = sides ? far ? "right" : "left" : far ? "bottom" : "top";
       clip.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;width:${w}px;height:${h}px;${sides ? "top" : "left"}:0;${edge}:0;`;
+      if (sample2) clip.style.maskImage = glowMask(sides, far);
       const canvas = document.createElement("canvas");
       canvas.dataset.ffzAmbient = ID;
       const cw = w + 2 * pad, ch = h + 2 * pad;
-      canvas.width = Math.round(cw * ratio);
-      canvas.height = Math.round(ch * ratio);
-      canvas.style.cssText = `position:absolute;display:block;pointer-events:none;max-width:none;max-height:none;left:${-pad}px;top:${-pad}px;width:${cw}px;height:${ch}px;filter:${filters}`;
+      const profileLength = GLOW_SAMPLES + 2 * glowPadding;
+      canvas.width = sample2 ? sides ? 1 : profileLength : Math.round(cw * ratio);
+      canvas.height = sample2 ? sides ? profileLength : 1 : Math.round(ch * ratio);
+      canvas.style.cssText = `position:absolute;display:block;pointer-events:none;max-width:none;max-height:none;filter:${filters}`;
+      resizeCanvas(canvas, w, h);
       clip.append(canvas);
       const target = smooth ? document.createElement("canvas") : canvas;
       if (smooth) {
@@ -325,16 +381,26 @@
       ctx.imageSmoothingQuality = "high";
       const x0 = (far && sides ? width - w : 0) + (vw * scale - width) / 2 - pad;
       const y0 = (far && !sides ? height - h : 0) + (vh * scale - height) / 2 - pad;
-      const xs = mapAxis(x0, cw, vw * scale, vw, canvas.width);
-      const ys = mapAxis(y0, ch, vh * scale, vh, canvas.height);
+      const xs = sample2 ? [] : edgeSlices(x0, cw, vw * scale, vw, canvas.width);
+      const ys = sample2 ? [] : edgeSlices(y0, ch, vh * scale, vh, canvas.height);
       return {
         clip,
         canvas,
         paint() {
+          if (sample2) return paintGlow(ctx, sample2.canvas, sides, far, glowPadding);
           for (const x of xs)
             for (const y of ys) {
-              ctx.setTransform(x.direction, 0, 0, y.direction, x.offset, y.offset);
-              ctx.drawImage(video, x.source, y.source, x.extent, y.extent, 0, 0, x.pixels, y.pixels);
+              ctx.drawImage(
+                video,
+                x.source,
+                y.source,
+                x.extent,
+                y.extent,
+                x.offset,
+                y.offset,
+                x.pixels,
+                y.pixels
+              );
             }
         },
         mix(alpha) {
@@ -422,8 +488,8 @@
         clip.style[across ? i ? "right" : "left" : i ? "bottom" : "top"] = "0";
         clip.style.width = clipW + "px";
         clip.style.height = clipH + "px";
-        canvas.style.width = clipW + 2 * pad + "px";
-        canvas.style.height = clipH + 2 * pad + "px";
+        if (sample2) clip.style.maskImage = glowMask(across, i === 1);
+        resizeCanvas(canvas, clipW, clipH);
       }
       return true;
     }
@@ -444,6 +510,7 @@
         return stop();
       if (video.readyState >= 2 && !video.seeking && (useFrames || previous !== video.currentTime) && time + 1 >= due) {
         try {
+          if (sample2) sample2.drawImage(video, 0, 0, sample2.canvas.width, sample2.canvas.height);
           a.paint();
           b.paint();
           if (smooth) {
@@ -473,7 +540,21 @@
     draw(performance.now());
     return { stop, freeze, host, video, path, width, height };
   }
-  function startAmbient(options2) {
+  function startAmbient(options2, settings) {
+    const appearance = document.createElement("style");
+    const clipSelector = `[data-ffz-ambient-clip="${ID}"]`;
+    const fadeEvent = `:changed:${FADE_SETTING}`;
+    let falloff = options2.falloff;
+    function syncAppearance() {
+      const edgeOpacity = (100 - falloff) / 100;
+      const fade = settings.get(FADE_SETTING) === true ? `.video-player__container:is([data-paused="true"], [data-buffering="true"])
+          ${clipSelector} { filter: grayscale(0.25) brightness(0.5); }` : "";
+      appearance.textContent = `${clipSelector} { --ffz-extra-glow-edge-opacity: ${edgeOpacity}; }
+${fade}`;
+    }
+    settings.on?.(fadeEvent, syncAppearance);
+    syncAppearance();
+    document.head.append(appearance);
     let video = null;
     let parent = null;
     let visible = true;
@@ -581,8 +662,10 @@
     window.addEventListener("pageshow", schedule);
     window.addEventListener("pagehide", clear);
     schedule();
-    return () => {
+    function stop() {
       disposed = true;
+      settings.off?.(fadeEvent, syncAppearance);
+      appearance.remove();
       cancelAnimationFrame(pending);
       for (const event of events) document.removeEventListener(event, changed, true);
       navigation?.removeEventListener("currententrychange", schedule);
@@ -594,6 +677,13 @@
       visibility.disconnect();
       changes.disconnect();
       clear();
+    }
+    return {
+      stop,
+      setFalloff(value) {
+        falloff = value;
+        syncAppearance();
+      }
     };
   }
 
@@ -1709,8 +1799,23 @@
       }
     ];
   }
+  var falloffValues = [0, 15, 30, 45, 60, 75, 90, 100];
+  function updateAmbientPreferences(settings) {
+    const methodKey = AMBIENT + ".method";
+    const falloffKey = AMBIENT + ".falloff";
+    for (const profile of settings.__profiles ?? []) {
+      if (profile.get(methodKey) === 2) profile.set(methodKey, DIFFUSED_GLOW);
+      const falloff = profile.get(falloffKey);
+      if (typeof falloff === "number" && falloff >= 0 && falloff <= 100 && !falloffValues.includes(falloff)) {
+        const nearest = falloffValues.reduce(
+          (best, value) => Math.abs(value - falloff) < Math.abs(best - falloff) ? value : best
+        );
+        profile.set(falloffKey, nearest);
+      }
+    }
+  }
   var options = [
-    ["method", labels.method, labels.methodInfo, 0, [0, 1, 2], ""],
+    ["method", labels.method, labels.methodInfo, DIFFUSED_GLOW, [0, 1, DIFFUSED_GLOW], ""],
     [
       "smooth",
       labels.smooth,
@@ -1719,34 +1824,38 @@
       [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
       "%"
     ],
-    ["blur", labels.blur, labels.blurInfo, 48, [0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64], " px"],
-    ["dim", labels.dim, labels.dimInfo, 60, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], "%"],
+    ["blur", labels.blur, labels.blurInfo, 24, [0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64], " px"],
+    ["dim", labels.dim, labels.dimInfo, 40, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], "%"],
     [
       "saturation",
       labels.saturation,
       labels.saturationInfo,
-      75,
+      90,
       [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200],
       "%"
     ],
-    ["fps", labels.frameRate, labels.rateInfo, 15, [0, 10, 15, 24, 30, 60], " FPS"]
+    ["fps", labels.frameRate, labels.rateInfo, 15, [0, 10, 15, 24, 30, 60], " FPS"],
+    ["falloff", labels.falloff, labels.falloffInfo, 60, falloffValues, "%"]
   ];
+  function selectOption(value, fallback, values) {
+    return typeof value === "number" && values.includes(value) ? value : fallback;
+  }
   function register(FFZ, ffz) {
     class Extra extends FFZ.utilities.addon.Addon {
       counter;
-      stopAmbient;
+      lighting;
       running = false;
       ambient(enabled) {
-        this.stopAmbient?.();
-        this.stopAmbient = void 0;
+        this.lighting?.stop();
+        this.lighting = void 0;
         if (!enabled || !this.running) return;
-        const [method, smooth, blur, dim, saturation, fps] = options.map(
-          ([name2, , , fallback, values]) => {
-            const current = this.settings.get(AMBIENT + "." + name2);
-            return typeof current === "number" && values.some((n) => n === current) ? current : fallback;
-          }
+        const [method, smooth, blur, dim, saturation, fps, falloff] = options.map(
+          ([name2, , , fallback, values]) => selectOption(this.settings.get(AMBIENT + "." + name2), fallback, values)
         );
-        this.stopAmbient = startAmbient({ method, smooth, blur, dim, saturation, fps });
+        this.lighting = startAmbient(
+          { method, smooth, blur, dim, saturation, fps, falloff },
+          ffz.settings
+        );
       }
       constructor(...args) {
         super(...args);
@@ -1775,7 +1884,10 @@
         for (const [i, [name2, title, description, initial, values, unit]] of options.entries()) {
           this.settings.add(AMBIENT + "." + name2, {
             default: initial,
-            changed: () => this.ambient(!!this.settings.get(AMBIENT)),
+            changed: (value) => {
+              if (name2 === "falloff") this.lighting?.setFalloff(selectOption(value, initial, values));
+              else this.ambient(!!this.settings.get(AMBIENT));
+            },
             ui: {
               path_tokens: category(true),
               title,
@@ -1794,6 +1906,7 @@
       }
       onEnable() {
         if (!preview) migratePreferences(ffz.settings);
+        updateAmbientPreferences(ffz.settings);
         this.running = true;
         this.counter = startCounter(ffz, this.settings);
         this.ambient(!!this.settings.get(AMBIENT));
@@ -1810,10 +1923,10 @@
       {
         name: NAME,
         description: labels.description,
-        version: "0.4.2",
+        version: "0.4.3",
         website: "https://github.com/sweatheartzx/ffz-extra"
       },
-      "0.4.2"
+      "0.4.3"
     );
   }
   var attempts = 0;

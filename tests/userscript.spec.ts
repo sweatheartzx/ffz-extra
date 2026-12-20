@@ -634,6 +634,7 @@ test('keeps history tools only in the chart and uses the dark Twitch panel color
     'ambient',
     'ambient',
     'ambient',
+    'ambient',
   ]);
   await page.locator('#ffz-extra-chatters').click();
   await expect(page.locator('section small')).toBeEmpty();
@@ -664,13 +665,32 @@ test('ships the selected defaults and leaves every FFZ control independently edi
     ['history', true, flag, null, null],
     ['background', true, flag, null, null],
     ['ambient', true, flag, null, null],
-    ['ambient.method', 0, select, null, null],
+    ['ambient.method', 3, select, null, null],
     ['ambient.smooth', 70, select, null, null],
-    ['ambient.blur', 48, select, null, null],
-    ['ambient.dim', 60, select, null, null],
-    ['ambient.saturation', 75, select, null, null],
+    ['ambient.blur', 24, select, null, null],
+    ['ambient.dim', 40, select, null, null],
+    ['ambient.saturation', 90, select, null, null],
     ['ambient.fps', 15, select, null, null],
+    ['ambient.falloff', 60, select, null, null],
   ]);
+});
+
+test('updates retired ambient preferences while keeping valid saved choices', async ({ page }) => {
+  await page.evaluate(() => {
+    const { __profiles } = window.FrankerFaceZ!.get()!.settings;
+    const savedMethod = new Map<string, number>([['ffz-extra.ambient.method', 1]]);
+    __profiles!.push(savedMethod);
+    __profiles![0].set('ffz-extra.ambient.method', 2);
+    __profiles![0].set('ffz-extra.ambient.falloff', 70);
+    __profiles![0].set('ffz-extra.ambient.blur', 48);
+  });
+  await start(page);
+  const profiles = await page.evaluate(
+    () => window.FrankerFaceZ!.get()!.settings.__profiles!.map(
+      (profile) => ['method', 'falloff', 'blur'].map((key) => profile.get('ffz-extra.ambient.' + key)),
+    ),
+  );
+  expect(profiles).toEqual([[3, 75, 48], [1, undefined, undefined]]);
 });
 
 test('turning history off keeps the current count and disables the chart and database', async ({
@@ -861,7 +881,9 @@ for (const preview of [false, true]) {
           size: items.size,
           group: group.path_tokens[2].title,
           toggle: group.title,
+          methods: defs[id + '.ambient.method'].ui.data,
           blur: defs[id + '.ambient.blur'].ui.description,
+          falloff: defs[id + '.ambient.falloff'].ui,
         };
       }, id);
       await expect(page.locator('html')).toHaveAttribute('data-version', version);
@@ -869,7 +891,7 @@ for (const preview of [false, true]) {
       expect(result.size).toBe(2);
       expect(result.own).toBe(false);
       expect(result.general).toBe(true);
-      expect(result.headers).toEqual(Array(10).fill(null));
+      expect(result.headers).toEqual(Array(11).fill(null));
       const content = await script.textContent();
       expect(content).not.toContain('## 0.4.1');
       expect(content).not.toContain('Журнал изменений');
@@ -879,6 +901,12 @@ for (const preview of [false, true]) {
         preview ? 'Включить фоновую подсветку' : 'Enable ambient lighting',
       );
       expect(result.blur).toContain(preview ? 'контуры' : 'details');
+      expect(result.methods.map(({ value }: { value: number }) => value)).toEqual([0, 1, 3]);
+      expect(result.methods[2].title).toBe(preview ? 'Рассеянное свечение' : 'Diffused glow');
+      expect(result.falloff.title).toBe(preview ? 'Затухание свечения' : 'Glow falloff');
+      expect(result.falloff.data.map(({ value }: { value: number }) => value)).toEqual(
+        [0, 15, 30, 45, 60, 75, 90, 100],
+      );
     },
   );
 }

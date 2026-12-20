@@ -8,7 +8,7 @@ export interface Settings {
   __profiles?: Array<{
     get(key: string): unknown;
     has(key: string): boolean;
-    set(key: string, value: boolean): void;
+    set(key: string, value: boolean | number): void;
   }>;
   add(
     key: string,
@@ -26,6 +26,8 @@ export interface Settings {
     },
   ): void;
   get(key: string): boolean | number | undefined;
+  on?(event: ':changed:player.fade-pause-buffer', callback: () => void): void;
+  off?(event: ':changed:player.fade-pause-buffer', callback: () => void): void;
 }
 interface TwitchData {
   user?: { id?: string; stream?: { id: string; viewersCount?: number } | null };

@@ -30,8 +30,12 @@ const english = {
   countsGroup: 'Viewer statistics',
   ambientGroup: 'Ambient lighting',
   method: 'Lighting method',
-  methodInfo: 'Fill the bars with a zoomed view of the frame, stretched edges or a mirror image.',
-  methods: ['Scale to fill', 'Stretch edges', 'Mirror'],
+  methodInfo:
+    'Fill the bars with a zoomed frame, stretched edges, or a soft glow that fades away from the video.',
+  methods: { 0: 'Scale to fill', 1: 'Stretch edges', 3: 'Diffused glow' },
+  falloff: 'Glow falloff',
+  falloffInfo:
+    'Controls how much Diffused glow dims toward the edge of the player. At 0% the gradient is off, and at 100% the glow fades to black.',
   smooth: 'Transition smoothing',
   smoothInfo: 'Higher values make color changes more gradual, especially when the scene cuts.',
   gap: 'Gap',
@@ -94,8 +98,11 @@ const russian: typeof english = {
   ambientGroup: 'Фоновая подсветка',
   method: 'Метод подсветки',
   methodInfo:
-    'Масштабирование увеличивает весь кадр, растягивание продолжает цвета по краям, а отражение создаёт зеркальную копию.',
-  methods: ['Масштабирование', 'Растягивание краёв', 'Зеркальное отражение'],
+    'Масштабирование увеличивает кадр, растягивание продолжает цвета по краям, а рассеянное свечение мягко затухает по мере удаления от видео.',
+  methods: { 0: 'Масштабирование', 1: 'Растягивание краёв', 3: 'Рассеянное свечение' },
+  falloff: 'Затухание свечения',
+  falloffInfo:
+    'Действует в режиме «Рассеянное свечение». При 0% яркость не ослабевает к краю плеера, при 100% свечение затухает до чёрного.',
   smooth: 'Плавность переходов',
   smoothInfo: 'Чем выше значение, тем плавнее подсветка меняет цвет при резкой смене сцен.',
   gap: 'Пауза',

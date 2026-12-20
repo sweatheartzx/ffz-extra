@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 declare const process: { env: { CHROMIUM_PATH?: string } };
 test.use({
@@ -27,17 +27,26 @@ async function setup(page: Page, nested = false) {
       v.before(ref);
       ref.append(v);
     });
-  await page.evaluate(async () => {
+  await page.evaluate(async (preview) => {
     const w = window as unknown as Record<string, unknown>;
     const settingsMap = new Map<string, boolean | number>();
     const changes = new Map<string, (value: boolean | number) => void>();
+    const events = new Map<string, () => void>();
+    w.setPlayerFade = (value: boolean) => {
+      const key = 'player.fade-pause-buffer';
+      settingsMap.set(key, value);
+      events.get(':changed:' + key)?.();
+    };
     w.setOption = (name: string, value: boolean | number) => {
-      const key = 'ffz-extra.ambient' + (name ? '.' + name : '');
+      const id = preview ? 'ffz-extra-preview' : 'ffz-extra';
+      const key = id + '.ambient' + (name ? '.' + name : '');
       settingsMap.set(key, value);
       changes.get(key)!(value);
     };
     const settings = {
       get: (k: string) => settingsMap.get(k),
+      on: (event: string, callback: () => void) => events.set(event, callback),
+      off: (event: string) => events.delete(event),
       add: (
         k: string,
         d: { default: boolean | number; changed: (b: boolean | number) => void },
@@ -68,6 +77,23 @@ async function setup(page: Page, nested = false) {
     source.height = 360;
     const ctx = source.getContext('2d')!;
     const draw = () => {
+      if (w.glowStripe) {
+        ctx.fillStyle = 'black';
+        ctx.fillRect(0, 0, 640, 360);
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 135, 640, 90);
+        return;
+      }
+      if (Array.isArray(w.glowColors)) {
+        const [edge, center] = w.glowColors;
+        ctx.fillStyle = '#3040d0';
+        ctx.fillRect(0, 0, 640, 360);
+        ctx.fillStyle = edge;
+        ctx.fillRect(0, 0, 160, 360);
+        ctx.fillStyle = center;
+        ctx.fillRect(160, 90, 320, 180);
+        return;
+      }
       ctx.fillStyle = w.flash ? '#ff2020' : '#1540ff';
       ctx.fillRect(0, 0, 320, 360);
       ctx.fillStyle = '#ff2010';
@@ -93,12 +119,148 @@ async function setup(page: Page, nested = false) {
       if (args[0] === video) document.documentElement.dataset.frames = String(++samples);
       original.apply(this, args);
     } as typeof original;
-  });
+  }, nested);
   await page.addScriptTag({
     path: nested ? 'preview/ffz-extra-preview.user.js' : 'dist/ffz-extra.user.js',
   });
   return issues;
 }
+
+async function bluePixels(page: Page, stage: Locator, positions: number[][]) {
+  const png = await stage.screenshot();
+  return page.evaluate(
+    async ({ base64, positions }) => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + base64;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      return positions.map(([x, y]) => ctx.getImageData(x, y, 1, 1).data[2]);
+    },
+    { base64: png.toString('base64'), positions },
+  );
+}
+
+test('default glow responds to blur and follows FFZ pause and buffer fading', async ({ page }) => {
+  const issues = await setup(page);
+  const stage = page.locator('.video-player__container');
+  const strip = stage.locator('[data-ffz-ambient-clip]').first();
+  const video = stage.locator('video');
+  await expect(strip).toHaveCSS('mask-image', /linear-gradient/);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.glowStripe = true;
+    w.setOption('blur', 0);
+    w.setOption('dim', 0);
+    w.setOption('saturation', 100);
+    w.setOption('smooth', 0);
+  });
+  const pixels = () => bluePixels(page, stage, [[77, 180], [77, 105], [77, 130], [77, 140]]);
+  await expect.poll(async () => {
+    const [, , below, above] = await pixels();
+    return above - below;
+  }).toBeGreaterThan(180);
+  const [white, unblurredShoulder] = await pixels();
+  expect(unblurredShoulder).toBeLessThan(40);
+  expect(white).toBeGreaterThan(225);
+
+  await page.evaluate(() => (window as any).setOption('blur', 64));
+  const [peak, shoulder, below, above] = await pixels();
+  expect(peak).toBeLessThan(white - 45);
+  expect(shoulder).toBeGreaterThan(unblurredShoulder + 10);
+  expect(above - below).toBeLessThan(35);
+
+  await page.evaluate(() => (window as any).setPlayerFade(true));
+  await expect(strip).toHaveCSS('filter', 'none');
+  await stage.evaluate((el) => (el.dataset.buffering = 'true'));
+  await expect(strip).toHaveCSS('filter', 'grayscale(0.25) brightness(0.5)');
+  expect((await pixels())[0]).toBeCloseTo(peak / 2, -1);
+  await stage.evaluate((el) => (el.dataset.buffering = 'false'));
+  await expect(strip).toHaveCSS('filter', 'none');
+
+  await video.evaluate((v: HTMLVideoElement) => v.pause());
+  await stage.evaluate((el) => (el.dataset.paused = 'true'));
+  await expect(strip).toHaveCSS('filter', 'grayscale(0.25) brightness(0.5)');
+  const html = page.locator('html');
+  const held = await html.getAttribute('data-frames');
+  await page.evaluate(() => (window as any).setPlayerFade(false));
+  await expect(strip).toHaveCSS('filter', 'none');
+  expect((await pixels())[0]).toBeCloseTo(peak, -1);
+  await expect(html).toHaveAttribute('data-frames', held!);
+  expect(issues).toEqual([]);
+});
+
+test('diffused glow mixes nearby colors and fades outward, including on paused resize', async ({
+  page,
+}) => {
+  const issues = await setup(page);
+  const strips = page.locator('canvas[data-ffz-ambient]');
+  const stage = page.locator('.video-player__container');
+  const video = page.locator('video');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.glowColors = ['#3040d0', '#3040d0'];
+    w.setOption('blur', 0);
+    w.setOption('dim', 0);
+    w.setOption('saturation', 100);
+    w.setOption('smooth', 0);
+    w.setOption('method', 3);
+  });
+  await expect(strips).toHaveCount(2);
+  const red = () =>
+    strips.evaluateAll((els) =>
+      (els as HTMLCanvasElement[]).map(
+        (c) => c.getContext('2d')!.getImageData(0, Math.floor(c.height / 2), 1, 1).data[0],
+      ),
+    );
+  const samples = async () => Number(await page.locator('html').getAttribute('data-frames'));
+  await expect.poll(async () => (await red()).every((r) => r > 40 && r < 60)).toBe(true);
+  const baseline = await red();
+  await page.evaluate(() => ((window as any).glowColors[1] = '#f02020'));
+  await expect.poll(async () => (await red()).every((r, i) => r > baseline[i] + 25)).toBe(true);
+  const center = await red();
+  await page.evaluate(() => ((window as any).glowColors[0] = '#f02020'));
+  await expect.poll(async () => (await red())[0]).toBeGreaterThan(center[0] + 110);
+  expect((await red())[1]).toBeCloseTo(center[1], 0);
+  await page.evaluate(() => ((window as any).glowColors = ['#3040d0', '#3040d0']));
+  await expect.poll(async () => (await red()).every((r) => r > 40 && r < 60)).toBe(true);
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.pause();
+    v.srcObject = null;
+  });
+
+  const fade = async (positions: number[][], edgeRatio: number) => {
+    const [near, mid, far] = await bluePixels(page, stage, positions);
+    expect(near).toBeGreaterThan(180);
+    expect(Math.abs(mid / near - (1 + edgeRatio) / 2)).toBeLessThan(0.05);
+    expect(Math.abs(far / near - edgeRatio)).toBeLessThan(0.05);
+  };
+  await fade([[78, 180], [40, 180], [1, 180]], 0.4);
+  const held = await samples();
+  await page.evaluate(() => (window as any).setOption('falloff', 0));
+  const [evenNear, evenFar] = await bluePixels(page, stage, [[78, 180], [1, 180]]);
+  expect(evenNear).toBeGreaterThan(180);
+  expect(evenFar).toBeCloseTo(evenNear, 0);
+  await stage.evaluate((e) => {
+    e.style.width = '640px';
+    e.style.height = '480px';
+  });
+  await expect(strips.first().locator('..')).toHaveCSS('height', '60px');
+  await page.evaluate(() => (window as any).setOption('falloff', 100));
+  const [bright, dark] = await bluePixels(page, stage, [[320, 58], [320, 1]]);
+  expect(bright).toBeGreaterThan(180);
+  expect(dark).toBeLessThan(10);
+  await page.evaluate(() => (window as any).setOption('falloff', 75));
+  await fade([[320, 58], [320, 30], [320, 1]], 0.25);
+  expect(await samples()).toBe(held);
+  await stage.evaluate((e) => (e.style.height = '360px'));
+  await expect(strips.first()).toBeHidden();
+  expect(await samples()).toBe(held);
+  expect(issues).toEqual([]);
+});
 
 test('holds paused lighting, adapts to resize and stops on disable or exact fit', async ({
   page,
@@ -109,7 +271,8 @@ test('holds paused lighting, adapts to resize and stops on disable or exact fit'
   await expect(strips).toHaveCount(2);
   const option = (name: string, value: number | boolean) =>
     page.evaluate(([k, v]) => (window as any).setOption(k, v), [name, value]);
-  await expect(strips.first()).toHaveCSS('filter', 'blur(48px) brightness(0.4) saturate(0.75)');
+  await option('method', 0);
+  await expect(strips.first()).toHaveCSS('filter', 'blur(24px) brightness(0.6) saturate(0.9)');
   await option('blur', 0);
   await option('dim', 0);
   await option('saturation', 100);
@@ -193,9 +356,7 @@ test('holds paused lighting, adapts to resize and stops on disable or exact fit'
   await option('smooth', 0);
   await method(1);
   expect(await edges()).toEqual(Array(2).fill([80, 360, [true, true, true, true]]));
-  await method(2);
-  expect(await edges()).toEqual(Array(2).fill([80, 360, [true, true, false, false]]));
-  // Resize to half scale. The 10px edge must become 5px in a 55px bar.
+  // Resizing preserves the stretched edge across the new 55px bars.
   await stage.evaluate((e) => {
     e.style.width = '430px';
     e.style.height = '180px';
@@ -208,8 +369,8 @@ test('holds paused lighting, adapts to resize and stops on disable or exact fit'
     }),
   );
   expect(scaled).toEqual([
-    [true, true, false, false],
-    [true, true, false, false],
+    [true, true, true, true],
+    [true, true, true, true],
   ]);
   await stage.evaluate((e) => {
     e.style.width = '800px';
@@ -232,7 +393,7 @@ test('holds paused lighting, adapts to resize and stops on disable or exact fit'
   await stage.evaluate((e) => (e.style.height = '480px'));
   await expect(strips).toHaveCount(2);
   await expect(strips.first()).toHaveCSS('height', '60px');
-  expect(await edges()).toEqual(Array(2).fill([640, 60, [true, true, false, false]]));
+  expect(await edges()).toEqual(Array(2).fill([640, 60, [true, true, true, true]]));
   await method(0);
   expect(await outside()).toEqual([true, true]);
   expect(await edges()).toEqual(Array(2).fill([640, 60, [false, false, false, false]]));
@@ -335,7 +496,7 @@ test('keeps the last rendered colors if a paused player hides the video, covers 
   await expect(light).toHaveCount(2);
   const verify = async () => {
     await expect(light).toHaveCount(2);
-    await expect(light.first()).toHaveCSS('filter', /blur\(48px\)/);
+    await expect(light.first()).toHaveCSS('filter', /blur\(24px\)/);
     expect(await light.first().evaluate((c) => c === (window as any).held)).toBe(true);
     expect(
       await light.first().evaluate((c) => {
@@ -484,6 +645,7 @@ test('keeps paused strips inside video-ref below nested Twitch controls and the 
   page,
 }) => {
   const issues = await setup(page, true);
+  await page.evaluate(() => (window as any).setOption('method', 0));
   const ref = page.locator('.video-ref');
   const lights = ref.locator('canvas[data-ffz-ambient]');
   await expect(lights).toHaveCount(2);

@@ -1,6 +1,11 @@
 import { ID, channel } from '../core/shared';
+import type { Settings } from '../core/types';
 
 const PLAYER = '.video-player__container, .video-player, [data-a-target="video-player"], .video-ref';
+const GLOW_SAMPLES = 128;
+const GLOW_DEPTH = 24;
+const FADE_SETTING = 'player.fade-pause-buffer';
+export const DIFFUSED_GLOW = 3;
 type Bars = { sides: boolean; size: number };
 
 // Only fill unused player space. Black pixels encoded in the picture are content.
@@ -72,37 +77,16 @@ interface LightingOptions {
   dim: number;
   saturation: number;
   fps: number;
-}
-
-// Intersect a strip with a continuously mirrored picture. The same scale is
-// used along both axes, even when a bar is wider than a portrait video.
-function slices(origin: number, length: number, span: number, source: number, pixels: number) {
-  const result = [];
-  for (let tile = Math.floor(origin / span); tile < Math.ceil((origin + length) / span); tile++) {
-    const a = Math.max(tile * span, origin);
-    const b = Math.min((tile + 1) * span, origin + length);
-    const start = Math.round(((a - origin) * pixels) / length);
-    const end = Math.round(((b - origin) * pixels) / length);
-    if (end <= start) continue;
-    const flip = tile % 2 !== 0;
-    result.push({
-      source: Math.max(0, ((flip ? (tile + 1) * span - b : a - tile * span) * source) / span),
-      extent: ((b - a) * source) / span,
-      offset: flip ? end : start,
-      pixels: end - start,
-      direction: flip ? -1 : 1,
-    });
-  }
-  return result;
+  falloff: number;
 }
 
 // For cover and stretch, clamp padding to the outside pixel. This lets the
-// blur reach the clip boundary without bringing mirrored details back in.
+// blur reach the clip boundary without darkening the edges.
 function edgeSlices(origin: number, length: number, span: number, source: number, pixels: number) {
   const start = Math.min(pixels, Math.max(0, Math.round((-origin * pixels) / length)));
   const end = Math.min(pixels, Math.max(0, Math.round(((span - origin) * pixels) / length)));
   const result = [];
-  if (start > 0) result.push({ source: 0, extent: 1, offset: 0, pixels: start, direction: 1 });
+  if (start > 0) result.push({ source: 0, extent: 1, offset: 0, pixels: start });
   if (end > start) {
     const a = Math.max(origin, 0);
     const b = Math.min(span, origin + length);
@@ -111,11 +95,10 @@ function edgeSlices(origin: number, length: number, span: number, source: number
       extent: ((b - a) * source) / span,
       offset: start,
       pixels: end - start,
-      direction: 1,
     });
   }
   if (end < pixels)
-    result.push({ source: source - 1, extent: 1, offset: end, pixels: pixels - end, direction: 1 });
+    result.push({ source: source - 1, extent: 1, offset: end, pixels: pixels - end });
   return result;
 }
 
@@ -196,6 +179,50 @@ function placeOverPoster(
   }
 }
 
+function glowMask(sides: boolean, far: boolean) {
+  const direction = sides ? (far ? 'right' : 'left') : far ? 'bottom' : 'top';
+  return `linear-gradient(to ${direction}, black, rgba(0,0,0,var(--ffz-extra-glow-edge-opacity)))`;
+}
+
+function paintGlow(
+  ctx: CanvasRenderingContext2D,
+  frame: HTMLCanvasElement,
+  sides: boolean,
+  far: boolean,
+  padding: number,
+) {
+  const { width, height } = frame;
+  const x = sides ? 0 : padding;
+  const y = sides ? padding : 0;
+  const stripWidth = sides ? 1 : GLOW_SAMPLES;
+  const stripHeight = sides ? GLOW_SAMPLES : 1;
+  const quarterWidth = width / 4;
+  const quarterHeight = height / 4;
+  const edgeX = sides && far ? width - quarterWidth : 0;
+  const edgeY = !sides && far ? height - quarterHeight : 0;
+  // Average across the band, preserving detail along the video edge.
+  // The shared CSS blur controls softness along that edge.
+  ctx.drawImage(
+    frame, edgeX, edgeY, sides ? quarterWidth : width, sides ? height : quarterHeight,
+    x, y, stripWidth, stripHeight,
+  );
+  ctx.globalAlpha = 0.2;
+  ctx.drawImage(
+    frame, sides ? quarterWidth : 0, sides ? 0 : quarterHeight,
+    sides ? width / 2 : width, sides ? height : height / 2, x, y, stripWidth, stripHeight,
+  );
+  ctx.globalAlpha = 1;
+
+  // Extend the end colors under the blur while keeping the visible profile in place.
+  if (padding && sides) {
+    ctx.drawImage(ctx.canvas, 0, y, 1, 1, 0, 0, 1, padding);
+    ctx.drawImage(ctx.canvas, 0, y + stripHeight - 1, 1, 1, 0, y + stripHeight, 1, padding);
+  } else if (padding) {
+    ctx.drawImage(ctx.canvas, x, 0, 1, 1, 0, 0, padding, 1);
+    ctx.drawImage(ctx.canvas, x + stripWidth - 1, 0, 1, 1, x + stripWidth, 0, padding, 1);
+  }
+}
+
 function lighting(
   video: HTMLVideoElement,
   parent: HTMLElement,
@@ -208,12 +235,22 @@ function lighting(
     height = parent.clientHeight;
   const vw = video.videoWidth,
     vh = video.videoHeight;
+  let sample: CanvasRenderingContext2D | undefined;
+  if (method === DIFFUSED_GLOW) {
+    const frame = document.createElement('canvas');
+    frame.width = sides ? GLOW_DEPTH : GLOW_SAMPLES;
+    frame.height = sides ? GLOW_SAMPLES : GLOW_DEPTH;
+    const ctx = frame.getContext('2d', { alpha: false });
+    if (!ctx) return;
+    ctx.imageSmoothingQuality = 'high';
+    sample = ctx;
+  }
   const scale = method === 0 ? Math.max(width / vw, height / vh) : Math.min(width / vw, height / vh);
-  const mapAxis = method === 2 ? slices : edgeSlices;
   const ratio = window.devicePixelRatio || 1;
   const pad = Math.ceil(blur * 3);
   const w = sides ? size : width,
     h = sides ? height : size;
+  const glowPadding = sample ? Math.ceil(pad * GLOW_SAMPLES / (sides ? h : w)) : 0;
   const filters =
     [
       blur && 'blur(' + blur + 'px)',
@@ -223,19 +260,32 @@ function lighting(
       .filter(Boolean)
       .join(' ') || 'none';
 
+  function resizeCanvas(canvas: HTMLCanvasElement, width: number, height: number) {
+    const padX = sample && !sides ? glowPadding * width / GLOW_SAMPLES : pad;
+    const padY = sample && sides ? glowPadding * height / GLOW_SAMPLES : pad;
+    canvas.style.left = -padX + 'px';
+    canvas.style.top = -padY + 'px';
+    canvas.style.width = width + 2 * padX + 'px';
+    canvas.style.height = height + 2 * padY + 'px';
+  }
+
   const strips = [false, true].map((far) => {
     const clip = document.createElement('div');
     clip.setAttribute('aria-hidden', 'true');
+    clip.dataset.ffzAmbientClip = ID;
     const edge = sides ? (far ? 'right' : 'left') : far ? 'bottom' : 'top';
     clip.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;width:${w}px;height:${h}px;${sides ? 'top' : 'left'}:0;${edge}:0;`;
+    if (sample) clip.style.maskImage = glowMask(sides, far);
     // Sample beyond the clip so blur never fades to transparent at a seam.
     const canvas = document.createElement('canvas');
     canvas.dataset.ffzAmbient = ID;
     const cw = w + 2 * pad,
       ch = h + 2 * pad;
-    canvas.width = Math.round(cw * ratio);
-    canvas.height = Math.round(ch * ratio);
-    canvas.style.cssText = `position:absolute;display:block;pointer-events:none;max-width:none;max-height:none;left:${-pad}px;top:${-pad}px;width:${cw}px;height:${ch}px;filter:${filters}`;
+    const profileLength = GLOW_SAMPLES + 2 * glowPadding;
+    canvas.width = sample ? (sides ? 1 : profileLength) : Math.round(cw * ratio);
+    canvas.height = sample ? (sides ? profileLength : 1) : Math.round(ch * ratio);
+    canvas.style.cssText = `position:absolute;display:block;pointer-events:none;max-width:none;max-height:none;filter:${filters}`;
+    resizeCanvas(canvas, w, h);
     clip.append(canvas);
     const target = smooth ? document.createElement('canvas') : canvas;
     if (smooth) {
@@ -249,16 +299,18 @@ function lighting(
     // Work in the coordinates of one centered frame. Crop only the bar area.
     const x0 = (far && sides ? width - w : 0) + (vw * scale - width) / 2 - pad;
     const y0 = (far && !sides ? height - h : 0) + (vh * scale - height) / 2 - pad;
-    const xs = mapAxis(x0, cw, vw * scale, vw, canvas.width);
-    const ys = mapAxis(y0, ch, vh * scale, vh, canvas.height);
+    const xs = sample ? [] : edgeSlices(x0, cw, vw * scale, vw, canvas.width);
+    const ys = sample ? [] : edgeSlices(y0, ch, vh * scale, vh, canvas.height);
     return {
       clip,
       canvas,
       paint() {
+        if (sample) return paintGlow(ctx, sample.canvas, sides, far, glowPadding);
         for (const x of xs)
           for (const y of ys) {
-            ctx.setTransform(x.direction, 0, 0, y.direction, x.offset, y.offset);
-            ctx.drawImage(video, x.source, y.source, x.extent, y.extent, 0, 0, x.pixels, y.pixels);
+            ctx.drawImage(
+              video, x.source, y.source, x.extent, y.extent, x.offset, y.offset, x.pixels, y.pixels,
+            );
           }
       },
       mix(alpha: number) {
@@ -369,8 +421,8 @@ function lighting(
       clip.style[across ? (i ? 'right' : 'left') : i ? 'bottom' : 'top'] = '0';
       clip.style.width = clipW + 'px';
       clip.style.height = clipH + 'px';
-      canvas.style.width = clipW + 2 * pad + 'px';
-      canvas.style.height = clipH + 2 * pad + 'px';
+      if (sample) clip.style.maskImage = glowMask(across, i === 1);
+      resizeCanvas(canvas, clipW, clipH);
     }
     return true;
   }
@@ -396,6 +448,7 @@ function lighting(
       time + 1 >= due
     ) {
       try {
+        if (sample) sample.drawImage(video, 0, 0, sample.canvas.width, sample.canvas.height);
         a!.paint();
         b!.paint();
         if (smooth) {
@@ -427,7 +480,23 @@ function lighting(
   return { stop, freeze, host, video, path, width, height };
 }
 
-export function startAmbient(options: LightingOptions) {
+export function startAmbient(options: LightingOptions, settings: Settings) {
+  const appearance = document.createElement('style');
+  const clipSelector = `[data-ffz-ambient-clip="${ID}"]`;
+  const fadeEvent = `:changed:${FADE_SETTING}` as const;
+  let falloff = options.falloff;
+  function syncAppearance() {
+    const edgeOpacity = (100 - falloff) / 100;
+    // Update the mask and FFZ's pause/buffering filter even on held frames.
+    const fade = settings.get(FADE_SETTING) === true
+      ? `.video-player__container:is([data-paused="true"], [data-buffering="true"])
+          ${clipSelector} { filter: grayscale(0.25) brightness(0.5); }`
+      : '';
+    appearance.textContent = `${clipSelector} { --ffz-extra-glow-edge-opacity: ${edgeOpacity}; }\n${fade}`;
+  }
+  settings.on?.(fadeEvent, syncAppearance);
+  syncAppearance();
+  document.head.append(appearance);
   let video: HTMLVideoElement | null = null;
   let parent: HTMLElement | null = null;
   let visible = true;
@@ -574,8 +643,10 @@ export function startAmbient(options: LightingOptions) {
   window.addEventListener('pageshow', schedule);
   window.addEventListener('pagehide', clear);
   schedule();
-  return () => {
+  function stop() {
     disposed = true;
+    settings.off?.(fadeEvent, syncAppearance);
+    appearance.remove();
     cancelAnimationFrame(pending);
     for (const event of events) document.removeEventListener(event, changed, true);
     navigation?.removeEventListener('currententrychange', schedule);
@@ -587,5 +658,12 @@ export function startAmbient(options: LightingOptions) {
     visibility.disconnect();
     changes.disconnect();
     clear();
+  }
+  return {
+    stop,
+    setFalloff(value: number) {
+      falloff = value;
+      syncAppearance();
+    },
   };
 }

@@ -1,4 +1,4 @@
-import { startAmbient } from './modules/ambient';
+import { DIFFUSED_GLOW, startAmbient } from './modules/ambient';
 import { labels } from './core/labels';
 import { ID, NAME, preview, LEGACY_ID, AMBIENT, ENABLED, HISTORY, BACKGROUND } from './core/shared';
 import type { FFZ, FFZGlobal, Settings } from './core/types';
@@ -63,8 +63,30 @@ function category(light: boolean) {
   ];
 }
 
+const falloffValues = [0, 15, 30, 45, 60, 75, 90, 100];
+
+function updateAmbientPreferences(settings: Settings) {
+  const methodKey = AMBIENT + '.method';
+  const falloffKey = AMBIENT + '.falloff';
+  for (const profile of settings.__profiles ?? []) {
+    // Replace the retired method without changing the IDs of the remaining methods.
+    if (profile.get(methodKey) === 2) profile.set(methodKey, DIFFUSED_GLOW);
+
+    const falloff = profile.get(falloffKey);
+    if (
+      typeof falloff === 'number' && falloff >= 0 && falloff <= 100 &&
+      !falloffValues.includes(falloff)
+    ) {
+      const nearest = falloffValues.reduce((best, value) =>
+        Math.abs(value - falloff) < Math.abs(best - falloff) ? value : best,
+      );
+      profile.set(falloffKey, nearest);
+    }
+  }
+}
+
 const options = [
-  ['method', labels.method, labels.methodInfo, 0, [0, 1, 2], ''],
+  ['method', labels.method, labels.methodInfo, DIFFUSED_GLOW, [0, 1, DIFFUSED_GLOW], ''],
   [
     'smooth',
     labels.smooth,
@@ -73,37 +95,41 @@ const options = [
     [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
     '%',
   ],
-  ['blur', labels.blur, labels.blurInfo, 48, [0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64], ' px'],
-  ['dim', labels.dim, labels.dimInfo, 60, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], '%'],
+  ['blur', labels.blur, labels.blurInfo, 24, [0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64], ' px'],
+  ['dim', labels.dim, labels.dimInfo, 40, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], '%'],
   [
     'saturation',
     labels.saturation,
     labels.saturationInfo,
-    75,
+    90,
     [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200],
     '%',
   ],
   ['fps', labels.frameRate, labels.rateInfo, 15, [0, 10, 15, 24, 30, 60], ' FPS'],
+  ['falloff', labels.falloff, labels.falloffInfo, 60, falloffValues, '%'],
 ] as const;
+
+function selectOption(value: unknown, fallback: number, values: readonly number[]) {
+  return typeof value === 'number' && values.includes(value) ? value : fallback;
+}
 
 function register(FFZ: FFZGlobal, ffz: FFZ) {
   class Extra extends FFZ.utilities.addon.Addon {
     private counter?: ReturnType<typeof startCounter>;
-    private stopAmbient?: () => void;
+    private lighting?: ReturnType<typeof startAmbient>;
     private running = false;
     private ambient(enabled: boolean) {
-      this.stopAmbient?.();
-      this.stopAmbient = undefined;
+      this.lighting?.stop();
+      this.lighting = undefined;
       if (!enabled || !this.running) return;
-      const [method, smooth, blur, dim, saturation, fps] = options.map(
-        ([name, , , fallback, values]) => {
-          const current = this.settings.get(AMBIENT + '.' + name);
-          return typeof current === 'number' && values.some((n) => n === current)
-            ? current
-            : fallback;
-        },
+      const [method, smooth, blur, dim, saturation, fps, falloff] = options.map(
+        ([name, , , fallback, values]) =>
+          selectOption(this.settings.get(AMBIENT + '.' + name), fallback, values),
       );
-      this.stopAmbient = startAmbient({ method, smooth, blur, dim, saturation, fps });
+      this.lighting = startAmbient(
+        { method, smooth, blur, dim, saturation, fps, falloff },
+        ffz.settings,
+      );
     }
     constructor(...args: unknown[]) {
       super(...args);
@@ -132,7 +158,10 @@ function register(FFZ: FFZGlobal, ffz: FFZ) {
       for (const [i, [name, title, description, initial, values, unit]] of options.entries()) {
         this.settings.add(AMBIENT + '.' + name, {
           default: initial,
-          changed: () => this.ambient(!!this.settings.get(AMBIENT)),
+          changed: (value) => {
+            if (name === 'falloff') this.lighting?.setFalloff(selectOption(value, initial, values));
+            else this.ambient(!!this.settings.get(AMBIENT));
+          },
           ui: {
             path_tokens: category(true),
             title,
@@ -143,7 +172,7 @@ function register(FFZ: FFZGlobal, ffz: FFZ) {
               value,
               title:
                 name === 'method'
-                  ? labels.methods[value]
+                  ? labels.methods[value as keyof typeof labels.methods]
                   : name === 'fps' && !value
                     ? labels.original
                     : value + unit,
@@ -156,6 +185,7 @@ function register(FFZ: FFZGlobal, ffz: FFZ) {
     }
     onEnable() {
       if (!preview) migratePreferences(ffz.settings);
+      updateAmbientPreferences(ffz.settings);
       this.running = true;
       this.counter = startCounter(ffz, this.settings);
       this.ambient(!!this.settings.get(AMBIENT));
