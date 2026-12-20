@@ -1,0 +1,20 @@
+{
+  "name": "ffz-extra",
+  "version": "0.3.2",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run tests/unit.test.ts",
+    "test:browser": "playwright test",
+    "check": "pnpm typecheck && pnpm test && pnpm build && pnpm test:browser"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "esbuild": "0.27.3",
+    "typescript": "5.9.3",
+    "vitest": "4.1.8"
+  }
+}
