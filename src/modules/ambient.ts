@@ -4,6 +4,8 @@ import type { Settings } from '../core/types';
 const PLAYER = '.video-player__container, .video-player, [data-a-target="video-player"], .video-ref';
 const GLOW_SAMPLES = 128;
 const STREAM_INFO = '#live-channel-stream-information';
+const CHAT = '.right-column, .chat-room, [data-a-target="right-column-chat-bar"], [data-a-target="chat-scroller"]';
+const HALO_LAYOUT_INTERVAL = 120;
 
 function hidden() {
   // FFZ may report document.hidden as false to preserve Twitch quality.
@@ -338,7 +340,6 @@ function createHalo(
     x: x - reachX, y: y - reachY,
     paint(frame: Frame) {
       if (frame === previous) return;
-      previous = frame;
       ctx.drawImage(frame.canvas, px, py, iw, ih);
       for (const { sides, far, sample } of edges) {
         if (!sample) continue;
@@ -362,6 +363,7 @@ function createHalo(
             ctx.drawImage(top, farX ? GLOW_SAMPLES - 1 : 0, 0, 1, 1, cx, cy, px, py);
         }
       }
+      previous = frame;
     },
   };
 }
@@ -491,6 +493,9 @@ function lighting(
   let nestedControls = false;
   let previous = video.currentTime;
   let due = 0;
+  let retryAt = 0;
+  let failures = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastMix = 0;
   let lastSample = 0;
   let mixing = false;
@@ -514,8 +519,23 @@ function lighting(
 
   function suspend() {
     cancelAnimationFrame(pending);
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
     pending = 0;
     mixing = false;
+  }
+
+  function queueFrame() {
+    if (pending || retryTimer !== undefined || hidden()) return;
+    const delay = retryAt - performance.now();
+    if (delay > 0) {
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        queueFrame();
+      }, delay);
+    } else {
+      pending = requestAnimationFrame(tick);
+    }
   }
 
   function tick(time: number) {
@@ -527,14 +547,20 @@ function lighting(
       (needsSample || position !== previous) && time + 1 >= due) {
       try {
         sample.drawImage(video, 0, 0, canvas.width, canvas.height);
-        frame = { canvas, width: vw, height: vh };
-        paint(frame, time, video.paused || needsSample);
+        const next = { canvas, width: vw, height: vh };
+        paint(next, time, video.paused || needsSample);
+        frame = next;
+        failures = 0;
+        retryAt = 0;
         previous = position;
         needsSample = false;
         const interval = fps ? 1000 / fps : 0;
         due = (due && time - due < interval ? due : time) + interval;
       } catch {
-        return stop();
+        // Retain the last visible glow and wait before asking the decoder again.
+        retryAt = time + 500 * 2 ** Math.min(failures++, 4);
+        queueFrame();
+        return;
       }
     }
     if (mixing) {
@@ -545,7 +571,7 @@ function lighting(
       mixing = !settled;
     }
     // Use the browser's paint loop without registering callbacks on the video element.
-    if (!video.paused) pending = requestAnimationFrame(tick);
+    if (!video.paused) queueFrame();
   }
 
   function placePaused() {
@@ -598,7 +624,7 @@ function lighting(
       }
     }
     if (force) needsSample = true;
-    if (!pending && !hidden()) pending = requestAnimationFrame(tick);
+    queueFrame();
   }
 
   function stop() {
@@ -661,6 +687,8 @@ export function startAmbient(initial: LightingOptions, settings: Settings) {
   let layer: ReturnType<typeof lighting>;
   let redraw = false, rebuild = false, disposed = false;
   let pending = 0;
+  let lastLayout = 0;
+  let layoutTimer: ReturnType<typeof setTimeout> | undefined;
   const seen = new Map<Element, boolean>();
   const resize = new ResizeObserver(schedule);
   const viewport = new IntersectionObserver((entries) => {
@@ -670,13 +698,18 @@ export function startAmbient(initial: LightingOptions, settings: Settings) {
   const changes = new MutationObserver(schedule);
   const fade = new MutationObserver(syncFade);
   const tree = new MutationObserver((records) => {
+    if (hidden()) return;
     // A channel update can keep the same section while replacing its contents.
     if ((video && !video.isConnected) || (info && !info.isConnected) || layer?.detached() ||
       records.some(({ type, target, addedNodes }) => {
+        if (target instanceof Element && target.closest(CHAT)) return false;
         if (type === 'attributes')
           return !!options.panel && (target === info || (target as Element).matches(STREAM_INFO));
-        return Array.from(addedNodes).some(node => node instanceof Element &&
-          (node.matches('video, ' + STREAM_INFO) || node.querySelector('video, ' + STREAM_INFO)));
+        for (const node of addedNodes)
+          if (node instanceof Element &&
+            (node.matches('video, ' + STREAM_INFO) || node.querySelector('video, ' + STREAM_INFO)))
+            return true;
+        return false;
       }))
       schedule();
   });
@@ -788,11 +821,25 @@ export function startAmbient(initial: LightingOptions, settings: Settings) {
       contentBars?.sides === layer.contentBars?.sides;
     const sameResolution = !source || !next.videoWidth ||
       (source.width === next.videoWidth && source.height === next.videoHeight);
-    const keep = sameResolution && layer?.connected() && samePath && layer.video === next && layer.parent === wrap &&
-      layer.host === nextHost && layer.theater === theater && samePanel && !rebuild && sameAxis && sameSize;
+    const sameLayer = sameResolution && layer?.connected() && samePath && layer.video === next &&
+      layer.parent === wrap && layer.host === nextHost && layer.theater === theater && !rebuild;
+    const keep = sameLayer && samePanel && sameAxis && sameSize;
     const needsRedraw = redraw;
     redraw = rebuild = false;
 
+    // During a resize animation, limit mask generation and still apply the final bounds.
+    const wait = lastLayout + HALO_LAYOUT_INTERVAL - performance.now();
+    if (sameLayer && !keep && below === layer!.panel && sameAxis && wait > 0) {
+      layoutTimer ??= setTimeout(() => {
+        layoutTimer = undefined;
+        schedule();
+      }, wait);
+      if (canHold && !needsRedraw) layer!.freeze(geometry);
+      else layer!.resume(needsRedraw);
+      return;
+    }
+    clearTimeout(layoutTimer);
+    layoutTimer = undefined;
     if (keep) {
       if (canHold && !needsRedraw) layer!.freeze(geometry);
       else layer!.resume(needsRedraw);
@@ -807,6 +854,7 @@ export function startAmbient(initial: LightingOptions, settings: Settings) {
     if (!geometry && !below) return;
     if (!source && (next.seeking || next.readyState < 2)) return;
     layer = lighting(next, wrap, nextHost, geometry, contentBars, below, options, theater, sameResolution ? source : undefined);
+    lastLayout = performance.now();
     if (next.paused && source && sameResolution && !needsRedraw) layer?.freeze(geometry);
     else layer?.resume(!source || !sameResolution || needsRedraw);
     syncFade();
@@ -829,6 +877,8 @@ export function startAmbient(initial: LightingOptions, settings: Settings) {
   }
   function suspend() {
     cancelAnimationFrame(pending);
+    clearTimeout(layoutTimer);
+    layoutTimer = undefined;
     pending = 0;
     layer?.suspend();
   }

@@ -1,4 +1,4 @@
-import { valid, native, alternative } from './shared';
+import { valid, native, alternative, format } from './shared';
 import type { FFZ, Client, State, ViewEvent } from './types';
 // Build Apollo documents without shipping a GraphQL parser.
 
@@ -50,6 +50,27 @@ function makeQuery(history: boolean, event = false) {
 const query = makeQuery(true);
 const eventQuery = makeQuery(true, true);
 const chatOnly = makeQuery(false);
+const FULL_QUERY_RETRY = 5 * 60_000;
+
+// The Twitch counter uses the page locale, even when FFZ Extra uses English.
+function pageNumberFormat() {
+  const language = globalThis.document?.documentElement.lang;
+  try {
+    return language ? new Intl.NumberFormat(language) : format;
+  } catch {
+    return format;
+  }
+}
+const viewerFormat = pageNumberFormat();
+
+export function parseViewerCount(raw: string, numbers = viewerFormat) {
+  const normalize = (value: string) => value.replace(/[\u00a0\u202f]/g, ' ');
+  const text = normalize(raw.trim());
+  const count = Number(text.replace(/\D/g, ''));
+  return valid(count) && (/^\d+$/.test(text) || text === normalize(numbers.format(count)))
+    ? count : null;
+}
+
 async function timed<T>(promise: Promise<T>) {
   let timer;
   try {
@@ -87,8 +108,7 @@ export function displayedViewers(ffz: FFZ) {
   const value =
     node && ffz.resolve('site.fine')?.getReactInstance?.(node)?.memoizedProps?.children?.props?.value;
   if (valid(value)) return value;
-  const raw = alt?.textContent ?? node?.textContent ?? '';
-  return /^[\d.,\s]+$/.test(raw) && /\d/.test(raw) ? Number(raw.replace(/\D/g, '')) : null;
+  return parseViewerCount(alt?.textContent ?? node?.textContent ?? '');
 }
 
 export async function sample(
@@ -109,12 +129,13 @@ export async function sample(
     );
   let data;
   let offline = false;
-  if (history && !state.legacy) {
+  if (history && Date.now() >= (state.retryFullQueryAt ?? 0)) {
     try {
       const result = await request(event?.trusted ? eventQuery : query);
       data = result.data;
       offline = !!data?.user?.id && data.user.stream === null && !result.errors?.length && !result.error;
-      if (!data?.channel && !data?.user && (result.errors?.length || result.error)) state.legacy = true;
+      state.retryFullQueryAt = !data?.channel && !data?.user && (result.errors?.length || result.error)
+        ? Date.now() + FULL_QUERY_RETRY : undefined;
     } catch (error) {
       const err = error as {
         networkError?: { statusCode: number };
@@ -123,10 +144,10 @@ export async function sample(
       };
       const status = err.networkError?.statusCode ?? err.statusCode;
       if (status !== 400 && !err.graphQLErrors?.length) throw err;
-      state.legacy = true;
+      state.retryFullQueryAt = Date.now() + FULL_QUERY_RETRY;
     }
   }
-  if (!history || state.legacy) data = (await request(chatOnly)).data;
+  if (!history || state.retryFullQueryAt !== undefined) data = (await request(chatOnly)).data;
   const chat = data?.channel?.chatters?.count;
   if (data?.user?.id != null) state.channelId = String(data.user.id);
   const stream = data?.user?.stream;

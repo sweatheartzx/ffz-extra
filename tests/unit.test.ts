@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { channel, valid, PERIOD } from '../src/core/shared';
 import { slotFor } from '../src/core/storage';
+import { parseViewerCount, sample } from '../src/core/twitch';
+import type { Client, FFZ, State } from '../src/core/types';
 
 describe('Channel navigation', () => {
   it('normalizes channel URLs', () => expect(channel('/Some_Name/')).toBe('some_name'));
@@ -13,6 +15,7 @@ describe('Channel navigation', () => {
     '/drops',
     '/INVENTORY/',
     '/turbo',
+    '/prime',
     '/search',
     '/drops/inventory',
   ])('skips %s', (path) => expect(channel(path)).toBeNull());
@@ -22,6 +25,19 @@ describe('Counts and storage keys', () => {
     expect(valid(0)).toBe(true);
     for (const x of [null, undefined, -1, Infinity, 1.2, '5']) expect(valid(x)).toBe(false);
   });
+  it('accepts only exact, correctly grouped viewer counts', () => {
+    const english = new Intl.NumberFormat('en-US');
+    const russian = new Intl.NumberFormat('ru-RU');
+    const german = new Intl.NumberFormat('de-DE');
+    expect(parseViewerCount('0', english)).toBe(0);
+    expect(parseViewerCount('1500', english)).toBe(1500);
+    expect(parseViewerCount('1,500', english)).toBe(1500);
+    expect(parseViewerCount('1\u00a0500', russian)).toBe(1500);
+    expect(parseViewerCount('1\u202f500', russian)).toBe(1500);
+    expect(parseViewerCount('1.500', german)).toBe(1500);
+    for (const raw of ['', '1.5', '1,5', '1.5K', '12,,345', '9007199254740992'])
+      expect(parseViewerCount(raw, english)).toBeNull();
+  });
   it('retains old polling buckets', () => expect(slotFor(PERIOD + 1)).toBe(1));
   it('deduplicates the same event across tabs without merging different timestamps', () => {
     const time = 1797448191.715358;
@@ -30,6 +46,38 @@ describe('Counts and storage keys', () => {
   });
   it('separates events on whole boundaries from polling keys', () => {
     expect(slotFor(PERIOD, 30)).not.toBe(slotFor(PERIOD));
+  });
+});
+
+describe('Twitch history query recovery', () => {
+  it('uses FFZ metadata during a 400 cooldown and retries on the same channel', async () => {
+    vi.useFakeTimers();
+    try {
+      const ffz = { resolve: () => ({ getStreamMeta: async () => ({ id: 'stream' }) }) } as unknown as FFZ;
+      const chat = { channel: { chatters: { count: 25 } } };
+      const query = vi.fn<Client['query']>()
+        .mockRejectedValueOnce({ networkError: { statusCode: 400 } })
+        .mockResolvedValueOnce({ data: chat })
+        .mockResolvedValueOnce({ data: chat })
+        .mockResolvedValueOnce({
+          data: { ...chat, user: { id: '42', stream: { id: 'stream', viewersCount: 120 } } },
+        });
+      const state = { login: 'channel' } as State;
+      const event = { trusted: true, viewers: 100 } as NonNullable<Parameters<typeof sample>[4]>;
+      await expect(sample(ffz, { query }, state, true, event))
+        .resolves.toMatchObject({ stream: 'channel/stream', chat: 25, viewers: 100 });
+      expect(query).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await sample(ffz, { query }, state, true, event);
+      expect(query).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(270_000);
+      await expect(sample(ffz, { query }, state, true))
+        .resolves.toMatchObject({ stream: 'channel/stream', viewers: 120 });
+      expect(query).toHaveBeenCalledTimes(4);
+      expect(state.retryFullQueryAt).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

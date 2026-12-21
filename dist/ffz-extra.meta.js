@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FFZ Extra
 // @namespace    https://github.com/sweatheartzx/ffz-extra
-// @version      0.5.1
+// @version      0.5.2
 // @description  Extra features and tweaks for Twitch.
 // @homepageURL  https://github.com/sweatheartzx/ffz-extra
 // @updateURL    https://raw.githubusercontent.com/sweatheartzx/ffz-extra/main/dist/ffz-extra.meta.js

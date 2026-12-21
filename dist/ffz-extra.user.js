@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FFZ Extra
 // @namespace    https://github.com/sweatheartzx/ffz-extra
-// @version      0.5.1
+// @version      0.5.2
 // @description  Extra features and tweaks for Twitch.
 // @homepageURL  https://github.com/sweatheartzx/ffz-extra
 // @updateURL    https://raw.githubusercontent.com/sweatheartzx/ffz-extra/main/dist/ffz-extra.meta.js
@@ -155,6 +155,7 @@
       "friends",
       "messages",
       "payments",
+      "prime",
       "store",
       "team",
       "teams"
@@ -167,6 +168,8 @@
   var PLAYER = '.video-player__container, .video-player, [data-a-target="video-player"], .video-ref';
   var GLOW_SAMPLES = 128;
   var STREAM_INFO = "#live-channel-stream-information";
+  var CHAT = '.right-column, .chat-room, [data-a-target="right-column-chat-bar"], [data-a-target="chat-scroller"]';
+  var HALO_LAYOUT_INTERVAL = 120;
   function hidden() {
     return document.visibilityState === "hidden" || document.hidden;
   }
@@ -401,7 +404,6 @@
       y: y - reachY,
       paint(frame) {
         if (frame === previous) return;
-        previous = frame;
         ctx.drawImage(frame.canvas, px, py, iw, ih);
         for (const { sides, far, sample: sample2 } of edges) {
           if (!sample2) continue;
@@ -423,6 +425,7 @@
               ctx.drawImage(top, farX ? GLOW_SAMPLES - 1 : 0, 0, 1, 1, cx, cy, px, py);
           }
         }
+        previous = frame;
       }
     };
   }
@@ -539,6 +542,9 @@
     let nestedControls = false;
     let previous = video.currentTime;
     let due = 0;
+    let retryAt = 0;
+    let failures = 0;
+    let retryTimer;
     let lastMix = 0;
     let lastSample = 0;
     let mixing = false;
@@ -559,8 +565,22 @@
     if (frame && !needsSample) paint(frame, performance.now(), true);
     function suspend() {
       cancelAnimationFrame(pending);
+      clearTimeout(retryTimer);
+      retryTimer = void 0;
       pending = 0;
       mixing = false;
+    }
+    function queueFrame() {
+      if (pending || retryTimer !== void 0 || hidden()) return;
+      const delay = retryAt - performance.now();
+      if (delay > 0) {
+        retryTimer = setTimeout(() => {
+          retryTimer = void 0;
+          queueFrame();
+        }, delay);
+      } else {
+        pending = requestAnimationFrame(tick);
+      }
     }
     function tick(time) {
       pending = 0;
@@ -570,14 +590,19 @@
       if (sample2 && video.readyState >= 2 && !video.seeking && (needsSample || position !== previous) && time + 1 >= due) {
         try {
           sample2.drawImage(video, 0, 0, canvas.width, canvas.height);
-          frame = { canvas, width: vw, height: vh };
-          paint(frame, time, video.paused || needsSample);
+          const next = { canvas, width: vw, height: vh };
+          paint(next, time, video.paused || needsSample);
+          frame = next;
+          failures = 0;
+          retryAt = 0;
           previous = position;
           needsSample = false;
           const interval = fps ? 1e3 / fps : 0;
           due = (due && time - due < interval ? due : time) + interval;
         } catch {
-          return stop();
+          retryAt = time + 500 * 2 ** Math.min(failures++, 4);
+          queueFrame();
+          return;
         }
       }
       if (mixing) {
@@ -587,7 +612,7 @@
         lastMix = time;
         mixing = !settled;
       }
-      if (!video.paused) pending = requestAnimationFrame(tick);
+      if (!video.paused) queueFrame();
     }
     function placePaused() {
       if (!strips) return;
@@ -638,7 +663,7 @@
         }
       }
       if (force) needsSample = true;
-      if (!pending && !hidden()) pending = requestAnimationFrame(tick);
+      queueFrame();
     }
     function stop() {
       if (stopped) return;
@@ -704,6 +729,8 @@
     let layer;
     let redraw = false, rebuild = false, disposed = false;
     let pending = 0;
+    let lastLayout = 0;
+    let layoutTimer;
     const seen = /* @__PURE__ */ new Map();
     const resize = new ResizeObserver(schedule);
     const viewport = new IntersectionObserver((entries) => {
@@ -713,10 +740,15 @@
     const changes = new MutationObserver(schedule);
     const fade = new MutationObserver(syncFade);
     const tree = new MutationObserver((records) => {
+      if (hidden()) return;
       if (video && !video.isConnected || info && !info.isConnected || layer?.detached() || records.some(({ type, target, addedNodes }) => {
+        if (target instanceof Element && target.closest(CHAT)) return false;
         if (type === "attributes")
           return !!options.panel && (target === info || target.matches(STREAM_INFO));
-        return Array.from(addedNodes).some((node) => node instanceof Element && (node.matches("video, " + STREAM_INFO) || node.querySelector("video, " + STREAM_INFO)));
+        for (const node of addedNodes)
+          if (node instanceof Element && (node.matches("video, " + STREAM_INFO) || node.querySelector("video, " + STREAM_INFO)))
+            return true;
+        return false;
       }))
         schedule();
     });
@@ -805,9 +837,22 @@
       const sameAxis = geometry?.sides === layer?.geometry?.sides;
       const sameSize = layer?.width === nextHost.clientWidth && layer.height === nextHost.clientHeight && geometry?.size === layer.geometry?.size && contentBars?.size === layer.contentBars?.size && contentBars?.sides === layer.contentBars?.sides;
       const sameResolution = !source || !next.videoWidth || source.width === next.videoWidth && source.height === next.videoHeight;
-      const keep = sameResolution && layer?.connected() && samePath && layer.video === next && layer.parent === wrap && layer.host === nextHost && layer.theater === theater && samePanel && !rebuild && sameAxis && sameSize;
+      const sameLayer = sameResolution && layer?.connected() && samePath && layer.video === next && layer.parent === wrap && layer.host === nextHost && layer.theater === theater && !rebuild;
+      const keep = sameLayer && samePanel && sameAxis && sameSize;
       const needsRedraw = redraw;
       redraw = rebuild = false;
+      const wait = lastLayout + HALO_LAYOUT_INTERVAL - performance.now();
+      if (sameLayer && !keep && below === layer.panel && sameAxis && wait > 0) {
+        layoutTimer ??= setTimeout(() => {
+          layoutTimer = void 0;
+          schedule();
+        }, wait);
+        if (canHold && !needsRedraw) layer.freeze(geometry);
+        else layer.resume(needsRedraw);
+        return;
+      }
+      clearTimeout(layoutTimer);
+      layoutTimer = void 0;
       if (keep) {
         if (canHold && !needsRedraw) layer.freeze(geometry);
         else layer.resume(needsRedraw);
@@ -821,6 +866,7 @@
       if (!geometry && !below) return;
       if (!source && (next.seeking || next.readyState < 2)) return;
       layer = lighting(next, wrap, nextHost, geometry, contentBars, below, options, theater, sameResolution ? source : void 0);
+      lastLayout = performance.now();
       if (next.paused && source && sameResolution && !needsRedraw) layer?.freeze(geometry);
       else layer?.resume(!source || !sameResolution || needsRedraw);
       syncFade();
@@ -840,6 +886,8 @@
     }
     function suspend() {
       cancelAnimationFrame(pending);
+      clearTimeout(layoutTimer);
+      layoutTimer = void 0;
       pending = 0;
       layer?.suspend();
     }
@@ -1083,6 +1131,22 @@
   var query = makeQuery(true);
   var eventQuery = makeQuery(true, true);
   var chatOnly = makeQuery(false);
+  var FULL_QUERY_RETRY = 5 * 6e4;
+  function pageNumberFormat() {
+    const language = globalThis.document?.documentElement.lang;
+    try {
+      return language ? new Intl.NumberFormat(language) : format;
+    } catch {
+      return format;
+    }
+  }
+  var viewerFormat = pageNumberFormat();
+  function parseViewerCount(raw, numbers = viewerFormat) {
+    const normalize = (value) => value.replace(/[\u00a0\u202f]/g, " ");
+    const text = normalize(raw.trim());
+    const count = Number(text.replace(/\D/g, ""));
+    return valid(count) && (/^\d+$/.test(text) || text === normalize(numbers.format(count))) ? count : null;
+  }
   async function timed(promise) {
     let timer;
     try {
@@ -1115,8 +1179,7 @@
     const alt = document.querySelector(alternative + " .ffz-stat-text");
     const value = node && ffz.resolve("site.fine")?.getReactInstance?.(node)?.memoizedProps?.children?.props?.value;
     if (valid(value)) return value;
-    const raw = alt?.textContent ?? node?.textContent ?? "";
-    return /^[\d.,\s]+$/.test(raw) && /\d/.test(raw) ? Number(raw.replace(/\D/g, "")) : null;
+    return parseViewerCount(alt?.textContent ?? node?.textContent ?? "");
   }
   async function sample(ffz, client, state, history, event) {
     const request = (doc) => timed(
@@ -1129,20 +1192,20 @@
     );
     let data;
     let offline = false;
-    if (history && !state.legacy) {
+    if (history && Date.now() >= (state.retryFullQueryAt ?? 0)) {
       try {
         const result = await request(event?.trusted ? eventQuery : query);
         data = result.data;
         offline = !!data?.user?.id && data.user.stream === null && !result.errors?.length && !result.error;
-        if (!data?.channel && !data?.user && (result.errors?.length || result.error)) state.legacy = true;
+        state.retryFullQueryAt = !data?.channel && !data?.user && (result.errors?.length || result.error) ? Date.now() + FULL_QUERY_RETRY : void 0;
       } catch (error) {
         const err = error;
         const status = err.networkError?.statusCode ?? err.statusCode;
         if (status !== 400 && !err.graphQLErrors?.length) throw err;
-        state.legacy = true;
+        state.retryFullQueryAt = Date.now() + FULL_QUERY_RETRY;
       }
     }
-    if (!history || state.legacy) data = (await request(chatOnly)).data;
+    if (!history || state.retryFullQueryAt !== void 0) data = (await request(chatOnly)).data;
     const chat = data?.channel?.chatters?.count;
     if (data?.user?.id != null) state.channelId = String(data.user.id);
     const stream = data?.user?.stream;
@@ -2125,10 +2188,10 @@
       {
         name: NAME,
         description: labels.description,
-        version: "0.5.1",
+        version: "0.5.2",
         website: "https://github.com/sweatheartzx/ffz-extra"
       },
-      "0.5.1"
+      "0.5.2"
     );
   }
   var attempts = 0;

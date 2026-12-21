@@ -112,7 +112,7 @@ export interface State {
   lastDelivery: number;
   errors: number;
   started: number;
-  legacy?: boolean;
+  retryFullQueryAt?: number;
   channelId?: string;
   stream?: string | null;
   loaded?: boolean;

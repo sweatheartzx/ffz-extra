@@ -37,6 +37,7 @@ export function channel(path = location.pathname) {
       'friends',
       'messages',
       'payments',
+      'prime',
       'store',
       'team',
       'teams',

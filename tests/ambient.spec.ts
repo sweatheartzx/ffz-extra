@@ -158,6 +158,102 @@ async function bluePixels(page: Page, stage: Locator, positions: number[][]) {
 }
 
 
+test('skips chat nodes while detecting new stream information', async ({ page }) => {
+  const issues = await setup(page);
+  await expect(page.locator('canvas[data-ffz-ambient]').first()).toBeVisible();
+  const chatScans = await page.evaluate(async () => {
+    const chat = document.createElement('aside');
+    chat.className = 'chat-room';
+    document.querySelector('main')!.append(chat);
+    await new Promise(requestAnimationFrame);
+    let scans = 0;
+    const matches = Element.prototype.matches;
+    const querySelector = Element.prototype.querySelector;
+    try {
+      Element.prototype.matches = function (selector) {
+        if (chat.contains(this)) scans++;
+        return matches.call(this, selector);
+      };
+      Element.prototype.querySelector = function (this: Element, selector: string) {
+        if (chat.contains(this)) scans++;
+        return querySelector.call(this, selector);
+      } as typeof querySelector;
+      for (let i = 0; i < 100; i++) chat.append(document.createElement('div'));
+      const info = document.createElement('section');
+      info.id = 'live-channel-stream-information';
+      info.style.cssText = 'width:800px;height:80px';
+      document.querySelector('.video-player__container')!.after(info);
+      await new Promise(requestAnimationFrame);
+      return scans;
+    } finally {
+      Element.prototype.matches = matches;
+      Element.prototype.querySelector = querySelector;
+    }
+  });
+  expect(chatScans).toBe(0);
+  await expect(page.locator('[data-ffz-ambient-panel] canvas')).toBeVisible();
+  expect(issues).toEqual([]);
+});
+
+test('limits mask builds during a resize and applies the final width', async ({ page }) => {
+  const issues = await setup(page);
+  const glow = page.locator('canvas[data-ffz-ambient]').first();
+  await expect(glow).toBeVisible();
+  const measurements = await page.evaluate(async () => {
+    const player = document.querySelector<HTMLElement>('.video-player__container')!;
+    const toDataURL = HTMLCanvasElement.prototype.toDataURL;
+    const builds: number[] = [];
+    HTMLCanvasElement.prototype.toDataURL = function (...args) {
+      builds.push(performance.now());
+      return toDataURL.apply(this, args);
+    };
+    for (let width = 801; width <= 820; width++) {
+      await new Promise(requestAnimationFrame);
+      player.style.width = width + 'px';
+    }
+    return builds;
+  });
+  await expect(glow).toHaveCSS('width', '943px');
+  expect(measurements.length).toBeGreaterThan(0);
+  for (let i = 1; i < measurements.length; i++)
+    expect(measurements[i] - measurements[i - 1]).toBeGreaterThan(100);
+  expect(issues).toEqual([]);
+});
+
+test('keeps the glow during draw errors and resumes sampling with a delay', async ({ page }) => {
+  const issues = await setup(page);
+  const glow = page.locator('canvas[data-ffz-ambient]').first();
+  await expect(glow).toBeVisible();
+  await page.evaluate(() => {
+    const original = CanvasRenderingContext2D.prototype.drawImage;
+    const element = document.documentElement;
+    const firstGlow = document.querySelector('canvas[data-ffz-ambient]');
+    let attempts = 0;
+    CanvasRenderingContext2D.prototype.drawImage = function (
+      this: CanvasRenderingContext2D,
+      ...args: Parameters<typeof original>
+    ) {
+      if (args[0] instanceof HTMLVideoElement) {
+        const sample = ++attempts;
+        element.dataset.glowAttempts = String(sample);
+        if (sample <= 2) {
+          element.dataset.glowFailure = String(performance.now());
+          throw new DOMException('Frame temporarily unavailable', 'InvalidStateError');
+        }
+        element.dataset.glowRecovered = String(performance.now() - Number(element.dataset.glowFailure));
+        element.dataset.sameGlow = String(firstGlow === document.querySelector('canvas[data-ffz-ambient]'));
+        CanvasRenderingContext2D.prototype.drawImage = original;
+      }
+      original.apply(this, args);
+    } as typeof original;
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-glow-attempts', '3');
+  await expect(glow).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-same-glow', 'true');
+  expect(await page.locator('html').evaluate((el) => Number(el.dataset.glowRecovered))).toBeGreaterThan(900);
+  expect(issues).toEqual([]);
+});
+
 test('lights both regions with a shared rounded mask and supports independent visibility', async ({ page }) => {
   await page.setViewportSize({ width: 1140, height: 680 });
   const issues = await setup(page, true);
