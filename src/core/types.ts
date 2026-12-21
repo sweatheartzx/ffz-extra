@@ -26,8 +26,8 @@ export interface Settings {
     },
   ): void;
   get(key: string): boolean | number | undefined;
-  on?(event: ':changed:player.fade-pause-buffer', callback: () => void): void;
-  off?(event: ':changed:player.fade-pause-buffer', callback: () => void): void;
+  on?(event: ':changed:player.fade-pause-buffer' | ':changed:layout.is-theater-mode', callback: () => void): void;
+  off?(event: ':changed:player.fade-pause-buffer' | ':changed:layout.is-theater-mode', callback: () => void): void;
 }
 interface TwitchData {
   user?: { id?: string; stream?: { id: string; viewersCount?: number } | null };

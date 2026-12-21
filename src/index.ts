@@ -1,4 +1,4 @@
-import { DIFFUSED_GLOW, startAmbient } from './modules/ambient';
+import { startAmbient } from './modules/ambient';
 import { labels } from './core/labels';
 import { ID, NAME, preview, LEGACY_ID, AMBIENT, ENABLED, HISTORY, BACKGROUND } from './core/shared';
 import type { FFZ, FFZGlobal, Settings } from './core/types';
@@ -51,66 +51,41 @@ function migratePreferences(settings: Settings) {
   }
 }
 
-function category(light: boolean) {
-  return [
-    'Add-Ons',
-    page,
-    {
-      key: light ? 'ambient' : 'statistics',
-      title: light ? labels.ambientGroup : labels.countsGroup,
-      page: true,
-    },
-  ];
+const categories = {
+  ambient: { title: labels.ambientGroup, sort: 0 },
+  statistics: { title: labels.countsGroup, sort: 1 },
+};
+
+function category(key: keyof typeof categories) {
+  return ['Add-Ons', page, { key, ...categories[key], page: true }];
 }
 
-const falloffValues = [0, 15, 30, 45, 60, 75, 90, 100];
+const PANEL = AMBIENT + '.panel';
+const dimValues = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const saturationValues = [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200];
 
-function updateAmbientPreferences(settings: Settings) {
-  const methodKey = AMBIENT + '.method';
-  const falloffKey = AMBIENT + '.falloff';
-  for (const profile of settings.__profiles ?? []) {
-    // Replace the retired method without changing the IDs of the remaining methods.
-    if (profile.get(methodKey) === 2) profile.set(methodKey, DIFFUSED_GLOW);
-
-    const falloff = profile.get(falloffKey);
-    if (
-      typeof falloff === 'number' && falloff >= 0 && falloff <= 100 &&
-      !falloffValues.includes(falloff)
-    ) {
-      const nearest = falloffValues.reduce((best, value) =>
-        Math.abs(value - falloff) < Math.abs(best - falloff) ? value : best,
-      );
-      profile.set(falloffKey, nearest);
-    }
-  }
-}
-
-const options = [
-  ['method', labels.method, labels.methodInfo, DIFFUSED_GLOW, [0, 1, DIFFUSED_GLOW], ''],
-  [
-    'smooth',
-    labels.smooth,
-    labels.smoothInfo,
-    70,
-    [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
-    '%',
-  ],
-  ['blur', labels.blur, labels.blurInfo, 24, [0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64], ' px'],
-  ['dim', labels.dim, labels.dimInfo, 40, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], '%'],
-  [
-    'saturation',
-    labels.saturation,
-    labels.saturationInfo,
-    90,
-    [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200],
-    '%',
-  ],
-  ['fps', labels.frameRate, labels.rateInfo, 15, [0, 10, 15, 24, 30, 60], ' FPS'],
-  ['falloff', labels.falloff, labels.falloffInfo, 60, falloffValues, '%'],
+const haloOptions = [
+  ['dim', labels.dim, labels.dimInfo, 60, dimValues, '%'],
+  ['saturation', labels.saturation, labels.saturationInfo, 90, saturationValues, '%'],
 ] as const;
 
-function selectOption(value: unknown, fallback: number, values: readonly number[]) {
-  return typeof value === 'number' && values.includes(value) ? value : fallback;
+const sharedOptions = [
+  ['smooth', labels.smooth, labels.smoothInfo, 70, dimValues, '%'],
+  ['fps', labels.frameRate, labels.rateInfo, 15, [0, 10, 15, 24, 30, 60], ' FPS', { 0: labels.original }],
+] as const;
+
+type Option<K extends string = string> = readonly [
+  key: K, title: string, description: string, initial: number, values: readonly number[],
+  unit: string, titles?: Partial<Record<number, string>>,
+];
+
+function readOptions<K extends string>(
+  settings: Settings, prefix: string, options: readonly Option<K>[],
+) {
+  return Object.fromEntries(options.map(([name, , , fallback, values]) => {
+    const value = settings.get(prefix + '.' + name);
+    return [name, typeof value === 'number' && values.includes(value) ? value : fallback];
+  })) as Record<K, number>;
 }
 
 function register(FFZ: FFZGlobal, ffz: FFZ) {
@@ -118,65 +93,66 @@ function register(FFZ: FFZGlobal, ffz: FFZ) {
     private counter?: ReturnType<typeof startCounter>;
     private lighting?: ReturnType<typeof startAmbient>;
     private running = false;
-    private ambient(enabled: boolean) {
-      this.lighting?.stop();
-      this.lighting = undefined;
-      if (!enabled || !this.running) return;
-      const [method, smooth, blur, dim, saturation, fps, falloff] = options.map(
-        ([name, , , fallback, values]) =>
-          selectOption(this.settings.get(AMBIENT + '.' + name), fallback, values),
-      );
-      this.lighting = startAmbient(
-        { method, smooth, blur, dim, saturation, fps, falloff },
-        ffz.settings,
-      );
+    private ambient() {
+      const playerEnabled = this.settings.get(AMBIENT) === true;
+      const panelEnabled = this.settings.get(PANEL) === true;
+      if (!this.running || (!playerEnabled && !panelEnabled)) {
+        this.lighting?.stop();
+        this.lighting = undefined;
+        return;
+      }
+      const halo = readOptions(this.settings, AMBIENT, haloOptions);
+      const optionsNow = {
+        player: playerEnabled,
+        panel: panelEnabled,
+        halo,
+        ...readOptions(this.settings, AMBIENT, sharedOptions),
+      };
+      if (this.lighting) this.lighting.setOptions(optionsNow);
+      else this.lighting = startAmbient(optionsNow, ffz.settings);
     }
     constructor(...args: unknown[]) {
       super(...args);
-      const switches = [
-        [ENABLED, labels.enable, labels.enableInfo],
-        [HISTORY, labels.record, labels.recordInfo],
-        [BACKGROUND, labels.background, labels.backgroundInfo],
-        [AMBIENT, labels.ambient, labels.ambientInfo],
-      ] as const;
-      for (const [sort, [key, title, description]] of switches.entries()) {
-        this.settings.add(key, {
-          default: true,
-          changed: (value) => {
-            if (key === AMBIENT) this.ambient(!!value);
-            else this.counter?.tick();
-          },
-          ui: {
-            path_tokens: category(key === AMBIENT),
-            title,
-            description,
-            sort: key === AMBIENT ? 0 : sort,
-            component: 'setting-check-box',
-          },
-        });
-      }
-      for (const [i, [name, title, description, initial, values, unit]] of options.entries()) {
+      const switches = {
+        statistics: [
+          [ENABLED, labels.enable, labels.enableInfo],
+          [HISTORY, labels.record, labels.recordInfo],
+          [BACKGROUND, labels.background, labels.backgroundInfo],
+        ],
+        ambient: [
+          [AMBIENT, labels.ambient, labels.ambientInfo],
+          [PANEL, labels.panelGlow, labels.panelGlowInfo],
+        ],
+      } as const;
+      for (const group of ['statistics', 'ambient'] as const)
+        for (const [sort, [key, title, description]] of switches[group].entries()) {
+          this.settings.add(key, {
+            default: true,
+            changed: () => {
+              if (group === 'statistics') this.counter?.tick();
+              else this.ambient();
+            },
+            ui: {
+              path_tokens: category(group),
+              title,
+              description,
+              sort,
+              component: 'setting-check-box',
+            },
+          });
+        }
+      const selects: readonly Option[] = [...haloOptions, ...sharedOptions];
+      for (const [i, [name, title, description, initial, values, unit, titles]] of selects.entries()) {
         this.settings.add(AMBIENT + '.' + name, {
           default: initial,
-          changed: (value) => {
-            if (name === 'falloff') this.lighting?.setFalloff(selectOption(value, initial, values));
-            else this.ambient(!!this.settings.get(AMBIENT));
-          },
+          changed: () => this.ambient(),
           ui: {
-            path_tokens: category(true),
+            path_tokens: category('ambient'),
             title,
             description,
-            sort: i + 1,
+            sort: i + switches.ambient.length,
             component: 'setting-select-box',
-            data: values.map((value) => ({
-              value,
-              title:
-                name === 'method'
-                  ? labels.methods[value as keyof typeof labels.methods]
-                  : name === 'fps' && !value
-                    ? labels.original
-                    : value + unit,
-            })),
+            data: values.map((value) => ({ value, title: titles?.[value] ?? value + unit })),
           },
         });
       }
@@ -185,14 +161,13 @@ function register(FFZ: FFZGlobal, ffz: FFZ) {
     }
     onEnable() {
       if (!preview) migratePreferences(ffz.settings);
-      updateAmbientPreferences(ffz.settings);
       this.running = true;
       this.counter = startCounter(ffz, this.settings);
-      this.ambient(!!this.settings.get(AMBIENT));
+      this.ambient();
     }
     onDisable() {
       this.running = false;
-      this.ambient(false);
+      this.ambient();
       this.counter?.stop();
       this.counter = undefined;
     }

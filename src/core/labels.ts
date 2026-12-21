@@ -24,24 +24,16 @@ const english = {
   memory: 'Storage unavailable. History will be lost on reload.',
   loading: 'Loading…',
   unknown: 'Could not identify this stream. Retrying.',
-  ambient: 'Enable ambient lighting',
+  ambient: 'In the player',
   ambientInfo:
     'Fills the empty space around the video with colors from the stream. Turns off when the picture fills the player.',
   countsGroup: 'Viewer statistics',
-  ambientGroup: 'Ambient lighting',
-  method: 'Lighting method',
-  methodInfo:
-    'Fill the bars with a zoomed frame, stretched edges, or a soft glow that fades away from the video.',
-  methods: { 0: 'Scale to fill', 1: 'Stretch edges', 3: 'Diffused glow' },
-  falloff: 'Glow falloff',
-  falloffInfo:
-    'Controls how much Diffused glow dims toward the edge of the player. At 0% the gradient is off, and at 100% the glow fades to black.',
+  ambientGroup: 'Glow',
+  panelGlow: 'Below the stream',
+  panelGlowInfo: 'Colors the background behind the stream title, tags and channel buttons.',
   smooth: 'Transition smoothing',
   smoothInfo: 'Higher values make color changes more gradual, especially when the scene cuts.',
   gap: 'Gap',
-  blur: 'Blur',
-  blurInfo:
-    'Higher values blend details into soft patches of color. Lower values keep shapes visible.',
   dim: 'Darkening',
   dimInfo:
     'Darken the bars to make them less distracting in dim scenes. Video brightness stays the same.',
@@ -91,24 +83,16 @@ const russian: typeof english = {
   memory: 'Хранилище недоступно. История только до перезагрузки.',
   loading: 'Получаем данные…',
   unknown: 'Не удалось определить эфир. Повторим запрос.',
-  ambient: 'Включить фоновую подсветку',
+  ambient: 'В плеере',
   ambientInfo:
     'Заполняет свободное место вокруг видео цветами кадра. Работает только там, где видны чёрные полосы.',
   countsGroup: 'Статистика онлайна',
-  ambientGroup: 'Фоновая подсветка',
-  method: 'Метод подсветки',
-  methodInfo:
-    'Масштабирование увеличивает кадр, растягивание продолжает цвета по краям, а рассеянное свечение мягко затухает по мере удаления от видео.',
-  methods: { 0: 'Масштабирование', 1: 'Растягивание краёв', 3: 'Рассеянное свечение' },
-  falloff: 'Затухание свечения',
-  falloffInfo:
-    'Действует в режиме «Рассеянное свечение». При 0% яркость не ослабевает к краю плеера, при 100% свечение затухает до чёрного.',
+  ambientGroup: 'Свечение',
+  panelGlow: 'Под стримом',
+  panelGlowInfo: 'Добавляет цвета кадра на фон за заголовком стрима, тегами и кнопками канала.',
   smooth: 'Плавность переходов',
   smoothInfo: 'Чем выше значение, тем плавнее подсветка меняет цвет при резкой смене сцен.',
   gap: 'Пауза',
-  blur: 'Размытие',
-  blurInfo:
-    'При слабом размытии видны контуры объектов. При сильном остаются мягкие переходы между цветами.',
   dim: 'Затемнение',
   dimInfo:
     'Снижает яркость подсветки, чтобы фон меньше отвлекал от видео. На яркость самого видео не влияет.',

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FFZ Extra
 // @namespace    https://github.com/sweatheartzx/ffz-extra
-// @version      0.4.3
+// @version      0.5.1
 // @description  Extra features and tweaks for Twitch.
 // @homepageURL  https://github.com/sweatheartzx/ffz-extra
 // @updateURL    https://raw.githubusercontent.com/sweatheartzx/ffz-extra/main/dist/ffz-extra.meta.js
@@ -33,20 +33,15 @@
     memory: "Storage unavailable. History will be lost on reload.",
     loading: "Loading…",
     unknown: "Could not identify this stream. Retrying.",
-    ambient: "Enable ambient lighting",
+    ambient: "In the player",
     ambientInfo: "Fills the empty space around the video with colors from the stream. Turns off when the picture fills the player.",
     countsGroup: "Viewer statistics",
-    ambientGroup: "Ambient lighting",
-    method: "Lighting method",
-    methodInfo: "Fill the bars with a zoomed frame, stretched edges, or a soft glow that fades away from the video.",
-    methods: { 0: "Scale to fill", 1: "Stretch edges", 3: "Diffused glow" },
-    falloff: "Glow falloff",
-    falloffInfo: "Controls how much Diffused glow dims toward the edge of the player. At 0% the gradient is off, and at 100% the glow fades to black.",
+    ambientGroup: "Glow",
+    panelGlow: "Below the stream",
+    panelGlowInfo: "Colors the background behind the stream title, tags and channel buttons.",
     smooth: "Transition smoothing",
     smoothInfo: "Higher values make color changes more gradual, especially when the scene cuts.",
     gap: "Gap",
-    blur: "Blur",
-    blurInfo: "Higher values blend details into soft patches of color. Lower values keep shapes visible.",
     dim: "Darkening",
     dimInfo: "Darken the bars to make them less distracting in dim scenes. Video brightness stays the same.",
     saturation: "Saturation",
@@ -90,20 +85,15 @@
     memory: "Хранилище недоступно. История только до перезагрузки.",
     loading: "Получаем данные…",
     unknown: "Не удалось определить эфир. Повторим запрос.",
-    ambient: "Включить фоновую подсветку",
+    ambient: "В плеере",
     ambientInfo: "Заполняет свободное место вокруг видео цветами кадра. Работает только там, где видны чёрные полосы.",
     countsGroup: "Статистика онлайна",
-    ambientGroup: "Фоновая подсветка",
-    method: "Метод подсветки",
-    methodInfo: "Масштабирование увеличивает кадр, растягивание продолжает цвета по краям, а рассеянное свечение мягко затухает по мере удаления от видео.",
-    methods: { 0: "Масштабирование", 1: "Растягивание краёв", 3: "Рассеянное свечение" },
-    falloff: "Затухание свечения",
-    falloffInfo: "Действует в режиме «Рассеянное свечение». При 0% яркость не ослабевает к краю плеера, при 100% свечение затухает до чёрного.",
+    ambientGroup: "Свечение",
+    panelGlow: "Под стримом",
+    panelGlowInfo: "Добавляет цвета кадра на фон за заголовком стрима, тегами и кнопками канала.",
     smooth: "Плавность переходов",
     smoothInfo: "Чем выше значение, тем плавнее подсветка меняет цвет при резкой смене сцен.",
     gap: "Пауза",
-    blur: "Размытие",
-    blurInfo: "При слабом размытии видны контуры объектов. При сильном остаются мягкие переходы между цветами.",
     dim: "Затемнение",
     dimInfo: "Снижает яркость подсветки, чтобы фон меньше отвлекал от видео. На яркость самого видео не влияет.",
     saturation: "Насыщенность",
@@ -176,9 +166,16 @@
   // src/modules/ambient.ts
   var PLAYER = '.video-player__container, .video-player, [data-a-target="video-player"], .video-ref';
   var GLOW_SAMPLES = 128;
-  var GLOW_DEPTH = 24;
+  var STREAM_INFO = "#live-channel-stream-information";
+  function hidden() {
+    return document.visibilityState === "hidden" || document.hidden;
+  }
+  var THEATER_SETTING = "layout.is-theater-mode";
+  var THEATER_PLAYER = ".persistent-player--theatre, .video-player--theatre, .channel-page__video-player--theatre-mode";
   var FADE_SETTING = "player.fade-pause-buffer";
-  var DIFFUSED_GLOW = 3;
+  var GLOW_BLUR = 48;
+  var EDGE_BAND = 0.1;
+  var HORIZONTAL_FADE_STRENGTH = 45;
   function bars(width, height, vw, vh) {
     if (!(width > 0 && height > 0 && vw > 0 && vh > 0)) return null;
     const scale = Math.min(width / vw, height / vh);
@@ -203,32 +200,48 @@
       const expected = Math.min(area.width / video.videoWidth, area.height / video.videoHeight);
       if (box.width + 1 < video.videoWidth * expected || box.height + 1 < video.videoHeight * expected)
         return null;
-      return bars(width, height, video.videoWidth, video.videoHeight);
+      return { bars: bars(width, height, video.videoWidth, video.videoHeight) };
     }
     if (fit === "fill" || fit === "cover") {
       if (box.width < area.width - 1 && box.height < area.height - 1) return null;
-      return bars(width, height, box.width, box.height);
+      return { bars: bars(width, height, box.width, box.height) };
     }
     return null;
   }
-  function edgeSlices(origin, length, span, source, pixels) {
-    const start = Math.min(pixels, Math.max(0, Math.round(-origin * pixels / length)));
-    const end = Math.min(pixels, Math.max(0, Math.round((span - origin) * pixels / length)));
-    const result = [];
-    if (start > 0) result.push({ source: 0, extent: 1, offset: 0, pixels: start });
-    if (end > start) {
-      const a = Math.max(origin, 0);
-      const b = Math.min(span, origin + length);
-      result.push({
-        source: a * source / span,
-        extent: (b - a) * source / span,
-        offset: start,
-        pixels: end - start
-      });
-    }
-    if (end < pixels)
-      result.push({ source: source - 1, extent: 1, offset: end, pixels: pixels - end });
-    return result;
+  function filters({ dim, saturation }) {
+    return [
+      "blur(" + GLOW_BLUR + "px)",
+      dim && "brightness(" + (100 - dim) + "%)",
+      saturation !== 100 && "saturate(" + saturation + "%)"
+    ].filter(Boolean).join(" ");
+  }
+  function makeSurface(smooth, width, height) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.cssText = "position:absolute;display:block;visibility:hidden;pointer-events:none;max-width:none;max-height:none";
+    const output = canvas.getContext("2d", { alpha: false });
+    const target = smooth ? document.createElement("canvas") : canvas;
+    target.width = width;
+    target.height = height;
+    const ctx = target.getContext("2d", { alpha: false });
+    if (!ctx || !output) return;
+    ctx.imageSmoothingQuality = "high";
+    return {
+      canvas,
+      ctx,
+      mix(alpha) {
+        if (target === canvas) return;
+        output.globalAlpha = alpha;
+        output.drawImage(target, 0, 0);
+      }
+    };
+  }
+  function makeClip() {
+    const clip = document.createElement("div");
+    clip.setAttribute("aria-hidden", "true");
+    clip.style.cssText = "position:absolute;overflow:hidden;pointer-events:none";
+    return clip;
   }
   function blendWeight(elapsed, smooth) {
     return smooth ? -Math.expm1(-Math.max(elapsed, 0) / (2.8 * smooth)) : 1;
@@ -275,176 +288,310 @@
       else host.prepend(first, second);
     }
   }
-  function glowMask(sides, far) {
-    const direction = sides ? far ? "right" : "left" : far ? "bottom" : "top";
-    return `linear-gradient(to ${direction}, black, rgba(0,0,0,var(--ffz-extra-glow-edge-opacity)))`;
-  }
-  function paintGlow(ctx, frame, sides, far, padding) {
+  function paintEdge(ctx, frame, sides, far) {
     const { width, height } = frame;
-    const x = sides ? 0 : padding;
-    const y = sides ? padding : 0;
-    const stripWidth = sides ? 1 : GLOW_SAMPLES;
-    const stripHeight = sides ? GLOW_SAMPLES : 1;
-    const quarterWidth = width / 4;
-    const quarterHeight = height / 4;
-    const edgeX = sides && far ? width - quarterWidth : 0;
-    const edgeY = !sides && far ? height - quarterHeight : 0;
+    const bandWidth = width * EDGE_BAND;
+    const bandHeight = height * EDGE_BAND;
+    const x = sides && far ? width - bandWidth : 0;
+    const y = !sides && far ? height - bandHeight : 0;
     ctx.drawImage(
       frame,
-      edgeX,
-      edgeY,
-      sides ? quarterWidth : width,
-      sides ? height : quarterHeight,
       x,
       y,
-      stripWidth,
-      stripHeight
+      sides ? bandWidth : width,
+      sides ? height : bandHeight,
+      0,
+      0,
+      sides ? 1 : GLOW_SAMPLES,
+      sides ? GLOW_SAMPLES : 1
     );
-    ctx.globalAlpha = 0.2;
-    ctx.drawImage(
-      frame,
-      sides ? quarterWidth : 0,
-      sides ? 0 : quarterHeight,
-      sides ? width / 2 : width,
-      sides ? height : height / 2,
-      x,
-      y,
-      stripWidth,
-      stripHeight
-    );
-    ctx.globalAlpha = 1;
-    if (padding && sides) {
-      ctx.drawImage(ctx.canvas, 0, y, 1, 1, 0, 0, 1, padding);
-      ctx.drawImage(ctx.canvas, 0, y + stripHeight - 1, 1, 1, 0, y + stripHeight, 1, padding);
-    } else if (padding) {
-      ctx.drawImage(ctx.canvas, x, 0, 1, 1, 0, 0, padding, 1);
-      ctx.drawImage(ctx.canvas, x + stripWidth - 1, 0, 1, 1, x + stripWidth, 0, padding, 1);
-    }
   }
-  function lighting(video, parent, geometry, options2) {
-    const { sides, size } = geometry;
-    const { method, smooth, blur, dim, saturation, fps } = options2;
-    const width = parent.clientWidth, height = parent.clientHeight;
-    const vw = video.videoWidth, vh = video.videoHeight;
-    let sample2;
-    if (method === DIFFUSED_GLOW) {
-      const frame = document.createElement("canvas");
-      frame.width = sides ? GLOW_DEPTH : GLOW_SAMPLES;
-      frame.height = sides ? GLOW_SAMPLES : GLOW_DEPTH;
-      const ctx = frame.getContext("2d", { alpha: false });
-      if (!ctx) return;
-      ctx.imageSmoothingQuality = "high";
-      sample2 = ctx;
-    }
-    const scale = method === 0 ? Math.max(width / vw, height / vh) : Math.min(width / vw, height / vh);
-    const ratio = window.devicePixelRatio || 1;
-    const pad = Math.ceil(blur * 3);
-    const w = sides ? size : width, h = sides ? height : size;
-    const glowPadding = sample2 ? Math.ceil(pad * GLOW_SAMPLES / (sides ? h : w)) : 0;
-    const filters = [
-      blur && "blur(" + blur + "px)",
-      dim && "brightness(" + (100 - dim) + "%)",
-      saturation !== 100 && "saturate(" + saturation + "%)"
-    ].filter(Boolean).join(" ") || "none";
-    function resizeCanvas(canvas, width2, height2) {
-      const padX = sample2 && !sides ? glowPadding * width2 / GLOW_SAMPLES : pad;
-      const padY = sample2 && sides ? glowPadding * height2 / GLOW_SAMPLES : pad;
-      canvas.style.left = -padX + "px";
-      canvas.style.top = -padY + "px";
-      canvas.style.width = width2 + 2 * padX + "px";
-      canvas.style.height = height2 + 2 * padY + "px";
-    }
-    const strips = [false, true].map((far) => {
-      const clip = document.createElement("div");
-      clip.setAttribute("aria-hidden", "true");
-      clip.dataset.ffzAmbientClip = ID;
-      const edge = sides ? far ? "right" : "left" : far ? "bottom" : "top";
-      clip.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;width:${w}px;height:${h}px;${sides ? "top" : "left"}:0;${edge}:0;`;
-      if (sample2) clip.style.maskImage = glowMask(sides, far);
+  function smoothstep(t) {
+    const value = Math.max(0, Math.min(1, t));
+    return value * value * (3 - 2 * value);
+  }
+  function edgeOpacity(distance, width, strength) {
+    return width ? 1 - strength / 100 * (1 - smoothstep(distance / width)) : 1;
+  }
+  var PANEL_MASK = `linear-gradient(to bottom, black 16%, rgba(0,0,0,0.85) 34%,
+  rgba(0,0,0,0.48) 55%, rgba(0,0,0,0.16) 73%, rgba(0,0,0,0.03) 85%, transparent 92%)`;
+  function cornerMixer(width, height) {
+    const create = () => {
       const canvas = document.createElement("canvas");
-      canvas.dataset.ffzAmbient = ID;
-      const cw = w + 2 * pad, ch = h + 2 * pad;
-      const profileLength = GLOW_SAMPLES + 2 * glowPadding;
-      canvas.width = sample2 ? sides ? 1 : profileLength : Math.round(cw * ratio);
-      canvas.height = sample2 ? sides ? profileLength : 1 : Math.round(ch * ratio);
-      canvas.style.cssText = `position:absolute;display:block;pointer-events:none;max-width:none;max-height:none;filter:${filters}`;
-      resizeCanvas(canvas, w, h);
-      clip.append(canvas);
-      const target = smooth ? document.createElement("canvas") : canvas;
-      if (smooth) {
-        target.width = canvas.width;
-        target.height = canvas.height;
+      canvas.width = width;
+      canvas.height = height;
+      return canvas.getContext("2d");
+    };
+    if (!width || !height) return;
+    const mask = create(), mix = create();
+    if (!mask || !mix) return;
+    const pixels = mask.createImageData(width, height);
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++)
+        pixels.data[(y * width + x) * 4 + 3] = Math.round(255 * smoothstep((y + 0.5) / (x + y + 1)));
+    mask.putImageData(pixels, 0, 0);
+    return (side, end, right, bottom) => {
+      mix.globalCompositeOperation = "copy";
+      mix.drawImage(end, right ? GLOW_SAMPLES - 1 : 0, 0, 1, 1, 0, 0, width, height);
+      mix.globalCompositeOperation = "destination-in";
+      mix.setTransform(right ? 1 : -1, 0, 0, bottom ? 1 : -1, right ? 0 : width, bottom ? 0 : height);
+      mix.drawImage(mask.canvas, 0, 0);
+      mix.resetTransform();
+      mix.globalCompositeOperation = "destination-over";
+      mix.drawImage(side, 0, bottom ? GLOW_SAMPLES - 1 : 0, 1, 1, 0, 0, width, height);
+      return mix.canvas;
+    };
+  }
+  function createHalo(width, height, bars2, panel, theater) {
+    const x = bars2?.sides ? bars2.size : 0;
+    const y = bars2 && !bars2.sides ? bars2.size : 0;
+    const videoWidth = width - 2 * x, videoHeight = height - 2 * y;
+    if (videoWidth < 1 || videoHeight < 1) return;
+    const reachX = x + width * 0.075;
+    const reachY = y + Math.max(96, height * 0.2);
+    const fieldWidth = videoWidth + 2 * reachX, fieldHeight = videoHeight + 2 * reachY;
+    const scale = 256 / Math.max(fieldWidth, fieldHeight);
+    const surface = makeSurface(0, Math.ceil(fieldWidth * scale), Math.ceil(fieldHeight * scale));
+    const mask = document.createElement("canvas");
+    if (!surface) return;
+    const { ctx, canvas } = surface;
+    const tw = mask.width = canvas.width, th = mask.height = canvas.height;
+    const maskContext = mask.getContext("2d");
+    if (!maskContext) return;
+    const alpha = maskContext.createImageData(tw, th);
+    const radius = Math.min(videoWidth / reachX, videoHeight / reachY, 1) * 0.32;
+    const left = Math.max(0, panel?.x ?? 0);
+    const right = Math.min(width, panel ? panel.x + panel.width : width);
+    const horizontalWidth = Math.min(64, reachX * 0.5);
+    const sideFade = theater ? 0 : x ? Math.min(horizontalWidth, x) : horizontalWidth;
+    const topFade = theater ? 0 : Math.min(64, reachY * 0.5, y);
+    const bottomFade = panel ? 0 : topFade;
+    for (let j = 0; j < th; j++) {
+      const worldY = (j + 0.5) * fieldHeight / th + y - reachY;
+      const dy = (Math.abs(worldY - height / 2) - videoHeight / 2) / reachY + radius;
+      const vertical = edgeOpacity(worldY, topFade, 100) * edgeOpacity(height - worldY, bottomFade, 100);
+      for (let i = 0; i < tw; i++) {
+        const worldX = (i + 0.5) * fieldWidth / tw + x - reachX;
+        const dx = (Math.abs(worldX - width / 2) - videoWidth / 2) / reachX + radius;
+        const distance = Math.hypot(Math.max(0, dx), Math.max(0, dy)) + Math.min(0, Math.max(dx, dy)) - radius;
+        const horizontal = edgeOpacity(Math.min(worldX - left, right - worldX), sideFade, HORIZONTAL_FADE_STRENGTH);
+        const strength = (1 - smoothstep(distance)) * horizontal * vertical;
+        alpha.data[(j * tw + i) * 4 + 3] = Math.round(255 * strength);
       }
-      const ctx = target.getContext("2d", { alpha: false });
-      const output = canvas.getContext("2d", { alpha: false });
-      if (!ctx || !output) return;
-      ctx.imageSmoothingQuality = "high";
-      const x0 = (far && sides ? width - w : 0) + (vw * scale - width) / 2 - pad;
-      const y0 = (far && !sides ? height - h : 0) + (vh * scale - height) / 2 - pad;
-      const xs = sample2 ? [] : edgeSlices(x0, cw, vw * scale, vw, canvas.width);
-      const ys = sample2 ? [] : edgeSlices(y0, ch, vh * scale, vh, canvas.height);
-      return {
-        clip,
-        canvas,
-        paint() {
-          if (sample2) return paintGlow(ctx, sample2.canvas, sides, far, glowPadding);
-          for (const x of xs)
-            for (const y of ys) {
-              ctx.drawImage(
-                video,
-                x.source,
-                y.source,
-                x.extent,
-                y.extent,
-                x.offset,
-                y.offset,
-                x.pixels,
-                y.pixels
-              );
-            }
-        },
-        mix(alpha) {
-          output.globalAlpha = alpha;
-          output.drawImage(target, 0, 0);
+    }
+    maskContext.putImageData(alpha, 0, 0);
+    const maskImage = `url("${mask.toDataURL()}")`;
+    const px = Math.round(reachX * tw / fieldWidth), py = Math.round(reachY * th / fieldHeight);
+    const iw = tw - 2 * px, ih = th - 2 * py;
+    const mixCorner = cornerMixer(px, py);
+    const edges = [true, false].flatMap(
+      (sides) => [false, true].map((far) => ({
+        sides,
+        far,
+        sample: makeSurface(0, sides ? 1 : GLOW_SAMPLES, sides ? GLOW_SAMPLES : 1)
+      }))
+    );
+    let previous;
+    return {
+      canvas,
+      maskImage,
+      width: fieldWidth,
+      height: fieldHeight,
+      x: x - reachX,
+      y: y - reachY,
+      paint(frame) {
+        if (frame === previous) return;
+        previous = frame;
+        ctx.drawImage(frame.canvas, px, py, iw, ih);
+        for (const { sides, far, sample: sample2 } of edges) {
+          if (!sample2) continue;
+          paintEdge(sample2.ctx, frame.canvas, sides, far);
+          if (sides)
+            ctx.drawImage(sample2.canvas, far ? px + iw : 0, py, px, ih);
+          else
+            ctx.drawImage(sample2.canvas, px, far ? py + ih : 0, iw, py);
         }
-      };
-    });
-    const [a, b] = strips;
-    if (!a || !b) return;
-    const host = pauseHost(parent);
+        for (const [j, farY] of [false, true].entries()) {
+          for (const [i, farX] of [false, true].entries()) {
+            const side = edges[i].sample?.canvas, top = edges[j + 2].sample?.canvas;
+            const cx = farX ? px + iw : 0, cy = farY ? py + ih : 0;
+            if (mixCorner && side && top)
+              ctx.drawImage(mixCorner(side, top, farX, farY), cx, cy);
+            else if (side)
+              ctx.drawImage(side, 0, farY ? GLOW_SAMPLES - 1 : 0, 1, 1, cx, cy, px, py);
+            else if (top)
+              ctx.drawImage(top, farX ? GLOW_SAMPLES - 1 : 0, 0, 1, 1, cx, cy, px, py);
+          }
+        }
+      }
+    };
+  }
+  function haloSurface(halo, look, smooth, regionX, regionY) {
+    const surface = makeSurface(smooth, halo.canvas.width, halo.canvas.height);
+    if (!surface) return;
+    const { canvas, ctx } = surface;
+    canvas.style.left = `${halo.x - regionX}px`;
+    canvas.style.top = `${halo.y - regionY}px`;
+    canvas.style.width = `${halo.width}px`;
+    canvas.style.height = `${halo.height}px`;
+    canvas.style.maskImage = halo.maskImage;
+    canvas.style.maskSize = "100% 100%";
+    canvas.style.filter = filters(look);
+    return {
+      ...surface,
+      paint(frame) {
+        halo.paint(frame);
+        ctx.drawImage(halo.canvas, 0, 0);
+      }
+    };
+  }
+  function playerStrips({ sides, size }, width, height, look, smooth, halo) {
+    const w = sides ? size : width;
+    const h = sides ? height : size;
+    function strip(far) {
+      const surface = haloSurface(
+        halo,
+        look,
+        smooth,
+        sides && far ? width - w : 0,
+        !sides && far ? height - h : 0
+      );
+      if (!surface) return;
+      const clip = makeClip();
+      clip.dataset.ffzAmbientClip = ID;
+      clip.style[sides ? "top" : "left"] = "0";
+      clip.style[sides ? far ? "right" : "left" : far ? "bottom" : "top"] = "0";
+      clip.style.width = w + "px";
+      clip.style.height = h + "px";
+      surface.canvas.dataset.ffzAmbient = ID;
+      clip.append(surface.canvas);
+      return { clip, ...surface };
+    }
+    const a = strip(false), b = strip(true);
+    return a && b ? [a, b] : null;
+  }
+  function panelBounds(panel, host) {
+    const rect = panel.getBoundingClientRect(), anchor = host.getBoundingClientRect();
+    return {
+      x: rect.left + panel.clientLeft - anchor.left - host.clientLeft,
+      y: rect.top + panel.clientTop - anchor.top - host.clientTop,
+      width: panel.clientWidth,
+      height: panel.clientHeight
+    };
+  }
+  function panelStrip(panel, bounds, halo, look, smooth) {
+    const profile = haloSurface(halo, look, smooth, bounds.x, bounds.y);
+    if (!profile) return;
+    const clip = makeClip();
+    clip.dataset.ffzAmbientPanel = ID;
+    clip.style.inset = "0";
+    clip.style.zIndex = "-1";
+    clip.style.maskImage = PANEL_MASK;
+    clip.append(profile.canvas);
+    const oldPosition = panel.style.position;
+    const oldIsolation = panel.style.isolation;
+    const relative = getComputedStyle(panel).position === "static";
+    if (relative) panel.style.position = "relative";
+    panel.style.isolation = "isolate";
+    panel.prepend(clip);
+    return {
+      clip,
+      canvas: profile.canvas,
+      width: bounds.width,
+      height: bounds.height,
+      mix: profile.mix,
+      paint: profile.paint,
+      x: bounds.x,
+      y: bounds.y,
+      stop() {
+        clip.remove();
+        if (relative && panel.style.position === "relative") panel.style.position = oldPosition;
+        if (panel.style.isolation === "isolate") panel.style.isolation = oldIsolation;
+      }
+    };
+  }
+  function lighting(video, parent, host, geometry, contentBars, panel, options, theater, saved) {
     const path = location.pathname;
+    const width = host.clientWidth, height = host.clientHeight;
+    const vw = video.videoWidth || saved?.width || 0;
+    const vh = video.videoHeight || saved?.height || 0;
+    const bounds = panel && panelBounds(panel, host);
+    const halo = createHalo(width, height, contentBars, bounds, theater);
+    if (!halo) return;
+    const strips = geometry && playerStrips(geometry, width, height, options.halo, options.smooth, halo);
+    const below = panel && bounds && panelStrip(panel, bounds, halo, options.halo, options.smooth);
+    const surfaces = [...strips || [], ...below ? [below] : []];
+    if (!surfaces.length) return;
     const oldHostPosition = host.style.position;
     const positionHost = host !== parent && getComputedStyle(host).position === "static";
     const oldPosition = parent.style.position;
-    const relative = getComputedStyle(parent).position === "static";
+    const relative = !!strips && getComputedStyle(parent).position === "static";
     if (relative) parent.style.position = "relative";
-    video.after(a.clip, b.clip);
-    const useFrames = typeof video.requestVideoFrameCallback === "function";
-    let callback = 0, stopped = false, held = false, painted = false, due = 0, previous = -1;
-    let animation = 0, lastMix, lastSample = 0;
-    function blend(time) {
-      animation = 0;
-      if (stopped || held || video.paused) return;
-      if (document.hidden || !video.isConnected || video.ended || video.parentElement !== parent)
-        return stop();
-      const done = time - lastSample >= 2.8 * smooth * 5;
-      const alpha = done ? 1 : blendWeight(time - (lastMix ?? time), smooth);
-      if (alpha > 0) {
-        a.mix(alpha);
-        b.mix(alpha);
-        lastMix = time;
-      }
-      if (!done) animation = requestAnimationFrame(blend);
-    }
-    function cancel() {
-      cancelAnimationFrame(animation);
-      if (useFrames) video.cancelVideoFrameCallback(callback);
-      else cancelAnimationFrame(callback);
-      callback = animation = 0;
-    }
+    if (strips) video.after(...strips.map(({ clip }) => clip));
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = GLOW_SAMPLES;
+    const sample2 = canvas.getContext("2d", { alpha: false });
+    if (sample2) sample2.imageSmoothingQuality = "high";
+    let frame = saved;
+    let pending = 0;
+    let stopped = false;
+    let held = false;
     let nestedControls = false;
+    let previous = video.currentTime;
+    let due = 0;
+    let lastMix = 0;
+    let lastSample = 0;
+    let mixing = false;
+    let painted = false;
+    let needsSample = !saved;
+    const { smooth, fps } = options;
+    function paint(next, time, immediate) {
+      for (const surface of surfaces) {
+        surface.paint(next);
+        if (immediate || !painted) surface.mix(1);
+        if (!painted) surface.canvas.style.visibility = "visible";
+      }
+      mixing = !!smooth && painted && !immediate;
+      lastSample = time;
+      if (!lastMix || !mixing) lastMix = time;
+      painted = true;
+    }
+    if (frame && !needsSample) paint(frame, performance.now(), true);
+    function suspend() {
+      cancelAnimationFrame(pending);
+      pending = 0;
+      mixing = false;
+    }
+    function tick(time) {
+      pending = 0;
+      if (stopped || held || hidden() || !video.isConnected || video.parentElement !== parent || video.ended)
+        return;
+      const position = video.currentTime;
+      if (sample2 && video.readyState >= 2 && !video.seeking && (needsSample || position !== previous) && time + 1 >= due) {
+        try {
+          sample2.drawImage(video, 0, 0, canvas.width, canvas.height);
+          frame = { canvas, width: vw, height: vh };
+          paint(frame, time, video.paused || needsSample);
+          previous = position;
+          needsSample = false;
+          const interval = fps ? 1e3 / fps : 0;
+          due = (due && time - due < interval ? due : time) + interval;
+        } catch {
+          return stop();
+        }
+      }
+      if (mixing) {
+        const settled = time - lastSample >= 2.8 * smooth * 5;
+        for (const surface of surfaces)
+          surface.mix(settled ? 1 : blendWeight(time - lastMix, smooth));
+        lastMix = time;
+        mixing = !settled;
+      }
+      if (!video.paused) pending = requestAnimationFrame(tick);
+    }
     function placePaused() {
-      const first = a.clip, second = b.clip;
+      if (!strips) return;
+      const [first, second] = strips.map(({ clip }) => clip);
       const hud = parent.querySelector(
         ":scope > .video-player__default-player, :scope > .video-player__overlay"
       );
@@ -462,115 +609,124 @@
       placeOverPoster(host, video, first, second);
     }
     const pausedChildren = new MutationObserver(() => {
-      if (held && !stopped) placePaused();
+      if (held && !stopped && !hidden()) placePaused();
     });
-    function freeze() {
-      if (!painted || stopped || !host.isConnected || location.pathname !== path || video.ended || document.pictureInPictureElement === video)
-        return false;
+    function freeze(now) {
+      if (!painted || stopped) return;
       if (!held) {
         held = true;
-        cancel();
-        if (positionHost) host.style.position = "relative";
-        pausedChildren.observe(host, { childList: true });
-        if (host !== parent) pausedChildren.observe(parent, { childList: true });
+        suspend();
+        if (strips) {
+          if (positionHost) host.style.position = "relative";
+          pausedChildren.observe(host, { childList: true });
+          if (host !== parent) pausedChildren.observe(parent, { childList: true });
+        }
       }
       placePaused();
-      const mount = a.clip.parentElement ?? host;
-      const widthNow = mount.clientWidth, heightNow = mount.clientHeight;
-      const now = bars(widthNow, heightNow, vw, vh);
-      const across = now?.sides ?? sides;
-      const clipW = across ? now?.size ?? 0 : widthNow;
-      const clipH = across ? heightNow : now?.size ?? 0;
-      for (const [i, { clip, canvas }] of [a, b].entries()) {
-        clip.style.display = now ? "block" : "none";
-        clip.style.inset = "auto";
-        clip.style[across ? "top" : "left"] = "0";
-        clip.style[across ? i ? "right" : "left" : i ? "bottom" : "top"] = "0";
-        clip.style.width = clipW + "px";
-        clip.style.height = clipH + "px";
-        if (sample2) clip.style.maskImage = glowMask(across, i === 1);
-        resizeCanvas(canvas, clipW, clipH);
+      if (!strips) return;
+      for (const strip of strips) strip.clip.style.display = now ? "block" : "none";
+    }
+    function resume(force) {
+      if (stopped) return;
+      if (held) {
+        held = false;
+        pausedChildren.disconnect();
+        if (strips) {
+          if (positionHost && host.style.position === "relative") host.style.position = oldHostPosition;
+          for (const { clip } of strips) clip.style.removeProperty("z-index");
+          video.after(...strips.map(({ clip }) => clip));
+        }
       }
-      return true;
+      if (force) needsSample = true;
+      if (!pending && !hidden()) pending = requestAnimationFrame(tick);
     }
     function stop() {
       if (stopped) return;
       stopped = true;
+      suspend();
       pausedChildren.disconnect();
-      cancel();
-      if (held && positionHost && host.style.position === "relative")
+      if (held && strips && positionHost && host.style.position === "relative")
         host.style.position = oldHostPosition;
-      a.clip.remove();
-      b.clip.remove();
+      for (const strip of strips || []) strip.clip.remove();
       if (relative && parent.style.position === "relative") parent.style.position = oldPosition;
+      if (below) below.stop();
     }
-    function draw(time) {
-      if (stopped || held || painted && video.paused) return;
-      if (!video.isConnected || video.parentElement !== parent || document.hidden || video.ended)
-        return stop();
-      if (video.readyState >= 2 && !video.seeking && (useFrames || previous !== video.currentTime) && time + 1 >= due) {
-        try {
-          if (sample2) sample2.drawImage(video, 0, 0, sample2.canvas.width, sample2.canvas.height);
-          a.paint();
-          b.paint();
-          if (smooth) {
-            lastSample = time;
-            if (lastMix === void 0) {
-              a.mix(1);
-              b.mix(1);
-              lastMix = time;
-            } else if (!animation) {
-              lastMix = time;
-              animation = requestAnimationFrame(blend);
-            }
-          }
-          painted = true;
-          previous = video.currentTime;
-          if (fps) {
-            const interval = 1e3 / fps;
-            due = (due && time - due < interval ? due : time) + interval;
-          }
-        } catch {
-          return stop();
-        }
-      }
-      if (!video.paused)
-        callback = useFrames ? video.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
-    }
-    draw(performance.now());
-    return { stop, freeze, host, video, path, width, height };
+    return {
+      stop,
+      freeze,
+      resume,
+      suspend,
+      path,
+      host,
+      video,
+      parent,
+      width,
+      height,
+      geometry: strips ? geometry : null,
+      panel: below ? panel : null,
+      panelWidth: below ? below.width : 0,
+      panelHeight: below ? below.height : 0,
+      panelX: below ? below.x : 0,
+      panelY: below ? below.y : 0,
+      contentBars,
+      theater,
+      frame: () => frame,
+      connected: () => !stopped && surfaces.every(({ clip }) => clip.isConnected),
+      detached: () => !stopped && surfaces.some(({ clip }) => !clip.isConnected)
+    };
   }
-  function startAmbient(options2, settings) {
+  function startAmbient(initial, settings) {
+    let options = initial;
     const appearance = document.createElement("style");
     const clipSelector = `[data-ffz-ambient-clip="${ID}"]`;
+    const panelSelector = `[data-ffz-ambient-panel="${ID}"]`;
     const fadeEvent = `:changed:${FADE_SETTING}`;
-    let falloff = options2.falloff;
+    const theaterEvent = `:changed:${THEATER_SETTING}`;
     function syncAppearance() {
-      const edgeOpacity = (100 - falloff) / 100;
-      const fade = settings.get(FADE_SETTING) === true ? `.video-player__container:is([data-paused="true"], [data-buffering="true"])
-          ${clipSelector} { filter: grayscale(0.25) brightness(0.5); }` : "";
-      appearance.textContent = `${clipSelector} { --ffz-extra-glow-edge-opacity: ${edgeOpacity}; }
-${fade}`;
+      const fade2 = settings.get(FADE_SETTING) === true ? `.video-player__container:is([data-paused="true"], [data-buffering="true"])
+            ${clipSelector}, ${panelSelector}[data-ffz-player-faded="true"] {
+          filter: grayscale(0.25) brightness(0.5);
+        }` : "";
+      appearance.textContent = `
+      :root.tw-root--theme-light ${panelSelector} { opacity: 0.24; }
+      ${fade2}`;
     }
     settings.on?.(fadeEvent, syncAppearance);
+    settings.on?.(theaterEvent, schedule);
     syncAppearance();
     document.head.append(appearance);
     let video = null;
     let parent = null;
-    let visible = true;
+    let host = null;
+    let media = null;
+    let info = null;
+    let layoutAncestors = /* @__PURE__ */ new Set();
     let layer;
-    let redraw = false;
-    let pending = 0, disposed = false;
+    let redraw = false, rebuild = false, disposed = false;
+    let pending = 0;
+    const seen = /* @__PURE__ */ new Map();
     const resize = new ResizeObserver(schedule);
-    const visibility = new IntersectionObserver((entries) => {
-      for (const entry of entries)
-        if (entry.target === parent) {
-          visible = entry.isIntersecting;
-          if (!visible && !video?.paused) clear();
-          else schedule();
-        }
+    const viewport = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) seen.set(target, isIntersecting);
+      schedule();
     });
     const changes = new MutationObserver(schedule);
+    const fade = new MutationObserver(syncFade);
+    const tree = new MutationObserver((records) => {
+      if (video && !video.isConnected || info && !info.isConnected || layer?.detached() || records.some(({ type, target, addedNodes }) => {
+        if (type === "attributes")
+          return !!options.panel && (target === info || target.matches(STREAM_INFO));
+        return Array.from(addedNodes).some((node) => node instanceof Element && (node.matches("video, " + STREAM_INFO) || node.querySelector("video, " + STREAM_INFO)));
+      }))
+        schedule();
+    });
+    const visibility = { attributes: true, attributeFilter: ["class", "style", "hidden", "aria-hidden"] };
+    function syncFade() {
+      const clip = info?.querySelector(panelSelector);
+      if (clip) clip.dataset.ffzPlayerFaded = String(
+        media?.dataset.paused === "true" || media?.dataset.buffering === "true"
+      );
+    }
     function clear() {
       layer?.stop();
       layer = void 0;
@@ -589,60 +745,115 @@ ${fade}`;
       }
       return best;
     }
+    function observe(next, wrap, nextHost, nextInfo) {
+      const ancestors = /* @__PURE__ */ new Set();
+      for (const element of [nextInfo, nextHost])
+        for (let ancestor = element?.parentElement; ancestor; ancestor = ancestor.parentElement)
+          ancestors.add(ancestor);
+      if (next === video && wrap === parent && nextHost === host && nextInfo === info && ancestors.size === layoutAncestors.size && Array.from(ancestors).every((element) => layoutAncestors.has(element))) return;
+      layoutAncestors = ancestors;
+      resize.disconnect();
+      viewport.disconnect();
+      changes.disconnect();
+      fade.disconnect();
+      seen.clear();
+      video = next;
+      parent = wrap;
+      host = nextHost;
+      info = nextInfo;
+      media = wrap?.closest(".video-player__container") ?? wrap;
+      for (const target of /* @__PURE__ */ new Set([next, wrap, nextHost, nextInfo])) {
+        if (!target) continue;
+        resize.observe(target);
+        changes.observe(target, visibility);
+      }
+      for (const ancestor of layoutAncestors) changes.observe(ancestor, visibility);
+      if (nextHost) viewport.observe(nextHost);
+      if (nextInfo) viewport.observe(nextInfo);
+      if (media) fade.observe(media, { attributes: true, attributeFilter: ["data-paused", "data-buffering"] });
+    }
+    function eligiblePanel(panel, player) {
+      if (document.fullscreenElement || seen.get(panel) === false || panel.closest("[hidden]") || getComputedStyle(panel).visibility !== "visible")
+        return false;
+      const a = panel.getBoundingClientRect(), b = player.getBoundingClientRect();
+      return a.width > 0 && a.height > 0 && a.bottom > 0 && a.top < window.innerHeight && a.top >= b.bottom - 2 && a.top - b.bottom <= 48 && a.right > b.left && a.left < b.right;
+    }
     function update() {
       pending = 0;
-      const next = find();
-      const seek = redraw;
-      redraw = false;
-      if (layer && layer.video.paused && !layer.video.ended && (!next || next === layer.video || next.paused) && layer.host.isConnected && location.pathname === layer.path && document.pictureInPictureElement !== layer.video) {
-        const resized = layer.width !== layer.host.clientWidth || layer.height !== layer.host.clientHeight;
-        const canRedraw = next === layer.video && parent && visible && !document.hidden && !next.seeking && next.readyState >= 2 && next.videoWidth && getComputedStyle(next).opacity !== "0" && getComputedStyle(next).visibility === "visible";
-        const fit = canRedraw && getComputedStyle(next).objectFit;
-        const filled = (fit === "cover" || fit === "fill") && next.clientWidth >= parent.clientWidth - 1 && next.clientHeight >= parent.clientHeight - 1;
-        if (!filled && (!canRedraw || !seek && !resized) && layer.freeze()) return;
+      if (hidden()) return;
+      let next = find();
+      const samePath = layer?.path === location.pathname;
+      if (!next && layer?.video.paused && samePath && layer.host.isConnected)
+        next = layer.video;
+      const canHold = !!(layer && samePath && next === layer.video && next.paused && layer.frame() && layer.connected());
+      const wrap = next?.parentElement ?? (canHold ? layer.parent : null);
+      const nextHost = canHold ? layer.host : wrap && pauseHost(wrap);
+      const panel = options.panel && channel() ? document.querySelector(STREAM_INFO) : null;
+      observe(next, wrap, nextHost, panel);
+      if (!next || !wrap || !nextHost || next.ended || next === document.pictureInPictureElement) {
+        clear();
+        return;
+      }
+      const theater = !document.fullscreenElement && (settings.get(THEATER_SETTING) === true || !!wrap.closest(THEATER_PLAYER));
+      const measured = layout(next, wrap);
+      const source = samePath && layer?.video === next && layer.parent === wrap ? layer.frame() : void 0;
+      const contentBars = !measured && canHold && source ? bars(nextHost.clientWidth, nextHost.clientHeight, source.width, source.height) : measured?.bars ?? null;
+      const geometry = options.player && seen.get(nextHost) !== false ? contentBars : null;
+      const below = (measured || canHold) && panel && eligiblePanel(panel, nextHost) ? panel : null;
+      const bounds = below && panelBounds(below, nextHost);
+      const samePanel = below === layer?.panel && (!bounds || bounds.width === layer.panelWidth && bounds.height === layer.panelHeight && Math.abs(bounds.x - layer.panelX) < 0.5 && Math.abs(bounds.y - layer.panelY) < 0.5);
+      const sameAxis = geometry?.sides === layer?.geometry?.sides;
+      const sameSize = layer?.width === nextHost.clientWidth && layer.height === nextHost.clientHeight && geometry?.size === layer.geometry?.size && contentBars?.size === layer.contentBars?.size && contentBars?.sides === layer.contentBars?.sides;
+      const sameResolution = !source || !next.videoWidth || source.width === next.videoWidth && source.height === next.videoHeight;
+      const keep = sameResolution && layer?.connected() && samePath && layer.video === next && layer.parent === wrap && layer.host === nextHost && layer.theater === theater && samePanel && !rebuild && sameAxis && sameSize;
+      const needsRedraw = redraw;
+      redraw = rebuild = false;
+      if (keep) {
+        if (canHold && !needsRedraw) layer.freeze(geometry);
+        else layer.resume(needsRedraw);
+        return;
+      }
+      if (canHold && !measured && !below && !layer.panel && options.player && !geometry && !needsRedraw) {
+        layer.freeze(null);
+        return;
       }
       clear();
-      if (video !== next || parent !== next?.parentElement) {
-        resize.disconnect();
-        changes.disconnect();
-        visibility.disconnect();
-        video = next;
-        parent = video?.parentElement ?? null;
-        visible = true;
-        if (video && parent) {
-          resize.observe(video);
-          resize.observe(parent);
-          changes.observe(video, { attributes: true, attributeFilter: ["style", "class"] });
-          visibility.observe(parent);
-        }
-      }
-      if (!video || !parent || document.hidden || !visible || video.ended || video === document.pictureInPictureElement || video.seeking || video.readyState < 2)
-        return;
-      const geometry = layout(video, parent);
-      if (geometry) {
-        layer = lighting(video, parent, geometry, options2);
-        if (layer && video.paused) layer.freeze();
-        if (layer && layer.host !== parent) resize.observe(layer.host);
-      }
+      if (!geometry && !below) return;
+      if (!source && (next.seeking || next.readyState < 2)) return;
+      layer = lighting(next, wrap, nextHost, geometry, contentBars, below, options, theater, sameResolution ? source : void 0);
+      if (next.paused && source && sameResolution && !needsRedraw) layer?.freeze(geometry);
+      else layer?.resume(!source || !sameResolution || needsRedraw);
+      syncFade();
     }
     function schedule() {
-      if (!disposed && !pending && !document.hidden) pending = requestAnimationFrame(update);
+      if (disposed || pending || hidden()) return;
+      pending = requestAnimationFrame(update);
     }
     function changed(event) {
-      if (event.target instanceof HTMLVideoElement && event.target !== video && !event.target.closest(PLAYER))
-        return;
+      if (event.target instanceof HTMLVideoElement && event.target !== video && !event.target.closest(PLAYER)) return;
       if (event.type === "resize" && !(event.target instanceof HTMLVideoElement)) return;
       if (event.target === video) {
-        if (event.type === "pause" && video?.paused) layer?.freeze();
-        if (event.type === "seeked") redraw = true;
-        if (event.type === "ended" || event.type === "enterpictureinpicture" || event.type === "emptied" && !video?.paused)
-          clear();
+        if (event.type === "pause" && !hidden()) layer?.freeze(layer.geometry);
+        if (event.type === "seeked" || event.type === "loadeddata") redraw = true;
       }
-      if (document.hidden && !video?.paused) clear();
       schedule();
+    }
+    function suspend() {
+      cancelAnimationFrame(pending);
+      pending = 0;
+      layer?.suspend();
+    }
+    function visibilityChanged() {
+      if (hidden()) suspend();
+      else schedule();
+    }
+    function layoutChanged(event) {
+      if (info && (event.target === document || layoutAncestors.has(event.target)))
+        schedule();
     }
     const events = [
       "playing",
+      "canplay",
       "loadeddata",
       "resize",
       "pause",
@@ -651,38 +862,51 @@ ${fade}`;
       "ended",
       "enterpictureinpicture",
       "leavepictureinpicture",
-      "visibilitychange",
       "fullscreenchange"
     ];
     for (const event of events) document.addEventListener(event, changed, true);
+    document.addEventListener("visibilitychange", visibilityChanged);
+    document.addEventListener("scroll", layoutChanged, { capture: true, passive: true });
+    document.addEventListener("transitionend", layoutChanged);
     const navigation = window.navigation;
     navigation?.addEventListener("currententrychange", schedule);
     window.addEventListener("popstate", schedule);
     window.addEventListener("resize", schedule);
-    window.addEventListener("pageshow", schedule);
-    window.addEventListener("pagehide", clear);
+    window.addEventListener("pageshow", visibilityChanged);
+    window.addEventListener("pagehide", suspend);
+    tree.observe(document.body, { subtree: true, childList: true, attributeFilter: ["id"] });
     schedule();
-    function stop() {
-      disposed = true;
-      settings.off?.(fadeEvent, syncAppearance);
-      appearance.remove();
-      cancelAnimationFrame(pending);
-      for (const event of events) document.removeEventListener(event, changed, true);
-      navigation?.removeEventListener("currententrychange", schedule);
-      window.removeEventListener("popstate", schedule);
-      window.removeEventListener("resize", schedule);
-      window.removeEventListener("pageshow", schedule);
-      window.removeEventListener("pagehide", clear);
-      resize.disconnect();
-      visibility.disconnect();
-      changes.disconnect();
-      clear();
-    }
     return {
-      stop,
-      setFalloff(value) {
-        falloff = value;
+      setOptions(next) {
+        const changed2 = options.smooth !== next.smooth || options.fps !== next.fps || options.panel !== next.panel || options.player !== next.player || options.halo.dim !== next.halo.dim || options.halo.saturation !== next.halo.saturation;
+        options = next;
         syncAppearance();
+        if (changed2) {
+          rebuild = true;
+          schedule();
+        }
+      },
+      stop() {
+        disposed = true;
+        settings.off?.(fadeEvent, syncAppearance);
+        settings.off?.(theaterEvent, schedule);
+        appearance.remove();
+        suspend();
+        for (const event of events) document.removeEventListener(event, changed, true);
+        document.removeEventListener("visibilitychange", visibilityChanged);
+        document.removeEventListener("scroll", layoutChanged, true);
+        document.removeEventListener("transitionend", layoutChanged);
+        navigation?.removeEventListener("currententrychange", schedule);
+        window.removeEventListener("popstate", schedule);
+        window.removeEventListener("resize", schedule);
+        window.removeEventListener("pageshow", visibilityChanged);
+        window.removeEventListener("pagehide", suspend);
+        resize.disconnect();
+        viewport.disconnect();
+        changes.disconnect();
+        fade.disconnect();
+        tree.disconnect();
+        clear();
       }
     };
   }
@@ -1213,7 +1437,7 @@ ${fade}`;
     const canvas = create(section, "canvas");
     canvas.setAttribute("role", "img");
     const note = create(section, "small");
-    const options2 = historyOptions(section, close, getState, () => resize());
+    const options = historyOptions(section, close, getState, () => resize());
     const context = canvas.getContext("2d");
     let pointer = null, pending = 0;
     const clock = (t, seconds) => new Date(t).toLocaleTimeString(locale, {
@@ -1226,7 +1450,7 @@ ${fade}`;
       if (!host.isConnected) return;
       const state = getState();
       if (!state) return hide();
-      options2.sync();
+      options.sync();
       const points = state.points;
       const colors = ["#bf94ff", "#13d9bc"];
       const last = points.at(-1);
@@ -1391,7 +1615,7 @@ ${fade}`;
     const observer = new ResizeObserver(resize);
     function hide() {
       if (!host.isConnected) return;
-      options2.hide();
+      options.hide();
       observer.disconnect();
       host.remove();
       badge.setAttribute("aria-expanded", "false");
@@ -1788,116 +2012,95 @@ ${fade}`;
       if (found) profile.set(marker, true);
     }
   }
-  function category(light) {
-    return [
-      "Add-Ons",
-      page,
-      {
-        key: light ? "ambient" : "statistics",
-        title: light ? labels.ambientGroup : labels.countsGroup,
-        page: true
-      }
-    ];
+  var categories = {
+    ambient: { title: labels.ambientGroup, sort: 0 },
+    statistics: { title: labels.countsGroup, sort: 1 }
+  };
+  function category(key) {
+    return ["Add-Ons", page, { key, ...categories[key], page: true }];
   }
-  var falloffValues = [0, 15, 30, 45, 60, 75, 90, 100];
-  function updateAmbientPreferences(settings) {
-    const methodKey = AMBIENT + ".method";
-    const falloffKey = AMBIENT + ".falloff";
-    for (const profile of settings.__profiles ?? []) {
-      if (profile.get(methodKey) === 2) profile.set(methodKey, DIFFUSED_GLOW);
-      const falloff = profile.get(falloffKey);
-      if (typeof falloff === "number" && falloff >= 0 && falloff <= 100 && !falloffValues.includes(falloff)) {
-        const nearest = falloffValues.reduce(
-          (best, value) => Math.abs(value - falloff) < Math.abs(best - falloff) ? value : best
-        );
-        profile.set(falloffKey, nearest);
-      }
-    }
-  }
-  var options = [
-    ["method", labels.method, labels.methodInfo, DIFFUSED_GLOW, [0, 1, DIFFUSED_GLOW], ""],
-    [
-      "smooth",
-      labels.smooth,
-      labels.smoothInfo,
-      70,
-      [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
-      "%"
-    ],
-    ["blur", labels.blur, labels.blurInfo, 24, [0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64], " px"],
-    ["dim", labels.dim, labels.dimInfo, 40, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], "%"],
-    [
-      "saturation",
-      labels.saturation,
-      labels.saturationInfo,
-      90,
-      [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200],
-      "%"
-    ],
-    ["fps", labels.frameRate, labels.rateInfo, 15, [0, 10, 15, 24, 30, 60], " FPS"],
-    ["falloff", labels.falloff, labels.falloffInfo, 60, falloffValues, "%"]
+  var PANEL = AMBIENT + ".panel";
+  var dimValues = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+  var saturationValues = [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200];
+  var haloOptions = [
+    ["dim", labels.dim, labels.dimInfo, 60, dimValues, "%"],
+    ["saturation", labels.saturation, labels.saturationInfo, 90, saturationValues, "%"]
   ];
-  function selectOption(value, fallback, values) {
-    return typeof value === "number" && values.includes(value) ? value : fallback;
+  var sharedOptions = [
+    ["smooth", labels.smooth, labels.smoothInfo, 70, dimValues, "%"],
+    ["fps", labels.frameRate, labels.rateInfo, 15, [0, 10, 15, 24, 30, 60], " FPS", { 0: labels.original }]
+  ];
+  function readOptions(settings, prefix, options) {
+    return Object.fromEntries(options.map(([name2, , , fallback, values]) => {
+      const value = settings.get(prefix + "." + name2);
+      return [name2, typeof value === "number" && values.includes(value) ? value : fallback];
+    }));
   }
   function register(FFZ, ffz) {
     class Extra extends FFZ.utilities.addon.Addon {
       counter;
       lighting;
       running = false;
-      ambient(enabled) {
-        this.lighting?.stop();
-        this.lighting = void 0;
-        if (!enabled || !this.running) return;
-        const [method, smooth, blur, dim, saturation, fps, falloff] = options.map(
-          ([name2, , , fallback, values]) => selectOption(this.settings.get(AMBIENT + "." + name2), fallback, values)
-        );
-        this.lighting = startAmbient(
-          { method, smooth, blur, dim, saturation, fps, falloff },
-          ffz.settings
-        );
+      ambient() {
+        const playerEnabled = this.settings.get(AMBIENT) === true;
+        const panelEnabled = this.settings.get(PANEL) === true;
+        if (!this.running || !playerEnabled && !panelEnabled) {
+          this.lighting?.stop();
+          this.lighting = void 0;
+          return;
+        }
+        const halo = readOptions(this.settings, AMBIENT, haloOptions);
+        const optionsNow = {
+          player: playerEnabled,
+          panel: panelEnabled,
+          halo,
+          ...readOptions(this.settings, AMBIENT, sharedOptions)
+        };
+        if (this.lighting) this.lighting.setOptions(optionsNow);
+        else this.lighting = startAmbient(optionsNow, ffz.settings);
       }
       constructor(...args) {
         super(...args);
-        const switches = [
-          [ENABLED, labels.enable, labels.enableInfo],
-          [HISTORY, labels.record, labels.recordInfo],
-          [BACKGROUND, labels.background, labels.backgroundInfo],
-          [AMBIENT, labels.ambient, labels.ambientInfo]
-        ];
-        for (const [sort, [key, title, description]] of switches.entries()) {
-          this.settings.add(key, {
-            default: true,
-            changed: (value) => {
-              if (key === AMBIENT) this.ambient(!!value);
-              else this.counter?.tick();
-            },
-            ui: {
-              path_tokens: category(key === AMBIENT),
-              title,
-              description,
-              sort: key === AMBIENT ? 0 : sort,
-              component: "setting-check-box"
-            }
-          });
-        }
-        for (const [i, [name2, title, description, initial, values, unit]] of options.entries()) {
+        const switches = {
+          statistics: [
+            [ENABLED, labels.enable, labels.enableInfo],
+            [HISTORY, labels.record, labels.recordInfo],
+            [BACKGROUND, labels.background, labels.backgroundInfo]
+          ],
+          ambient: [
+            [AMBIENT, labels.ambient, labels.ambientInfo],
+            [PANEL, labels.panelGlow, labels.panelGlowInfo]
+          ]
+        };
+        for (const group of ["statistics", "ambient"])
+          for (const [sort, [key, title, description]] of switches[group].entries()) {
+            this.settings.add(key, {
+              default: true,
+              changed: () => {
+                if (group === "statistics") this.counter?.tick();
+                else this.ambient();
+              },
+              ui: {
+                path_tokens: category(group),
+                title,
+                description,
+                sort,
+                component: "setting-check-box"
+              }
+            });
+          }
+        const selects = [...haloOptions, ...sharedOptions];
+        for (const [i, [name2, title, description, initial, values, unit, titles]] of selects.entries()) {
           this.settings.add(AMBIENT + "." + name2, {
             default: initial,
-            changed: (value) => {
-              if (name2 === "falloff") this.lighting?.setFalloff(selectOption(value, initial, values));
-              else this.ambient(!!this.settings.get(AMBIENT));
-            },
+            changed: () => this.ambient(),
             ui: {
-              path_tokens: category(true),
+              path_tokens: category("ambient"),
               title,
               description,
-              sort: i + 1,
+              sort: i + switches.ambient.length,
               component: "setting-select-box",
-              data: values.map((value) => ({
-                value,
-                title: name2 === "method" ? labels.methods[value] : name2 === "fps" && !value ? labels.original : value + unit
-              }))
+              data: values.map((value) => ({ value, title: titles?.[value] ?? value + unit }))
             }
           });
         }
@@ -1906,14 +2109,13 @@ ${fade}`;
       }
       onEnable() {
         if (!preview) migratePreferences(ffz.settings);
-        updateAmbientPreferences(ffz.settings);
         this.running = true;
         this.counter = startCounter(ffz, this.settings);
-        this.ambient(!!this.settings.get(AMBIENT));
+        this.ambient();
       }
       onDisable() {
         this.running = false;
-        this.ambient(false);
+        this.ambient();
         this.counter?.stop();
         this.counter = void 0;
       }
@@ -1923,10 +2125,10 @@ ${fade}`;
       {
         name: NAME,
         description: labels.description,
-        version: "0.4.3",
+        version: "0.5.1",
         website: "https://github.com/sweatheartzx/ffz-extra"
       },
-      "0.4.3"
+      "0.5.1"
     );
   }
   var attempts = 0;

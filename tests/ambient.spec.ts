@@ -7,7 +7,7 @@ test.use({
     args: ['--disable-gpu', '--disable-accelerated-video-decode'],
   },
 });
-async function setup(page: Page, nested = false) {
+async function setup(page: Page, nested = false, savedPanel?: boolean) {
   const issues: string[] = [];
   page.on('pageerror', (error) => issues.push(error.message));
   await page.route('**/*', (route) =>
@@ -27,9 +27,13 @@ async function setup(page: Page, nested = false) {
       v.before(ref);
       ref.append(v);
     });
-  await page.evaluate(async (preview) => {
+  await page.evaluate(async ({ preview, savedPanel }) => {
     const w = window as unknown as Record<string, unknown>;
     const settingsMap = new Map<string, boolean | number>();
+    if (savedPanel !== undefined) {
+      const id = preview ? 'ffz-extra-preview' : 'ffz-extra';
+      settingsMap.set(id + '.ambient.panel', savedPanel);
+    }
     const changes = new Map<string, (value: boolean | number) => void>();
     const events = new Map<string, () => void>();
     w.setPlayerFade = (value: boolean) => {
@@ -51,7 +55,7 @@ async function setup(page: Page, nested = false) {
         k: string,
         d: { default: boolean | number; changed: (b: boolean | number) => void },
       ) => {
-        settingsMap.set(k, k.endsWith('.chatters') ? false : d.default);
+        if (!settingsMap.has(k)) settingsMap.set(k, k.endsWith('.chatters') ? false : d.default);
         changes.set(k, d.changed);
       },
     };
@@ -77,6 +81,15 @@ async function setup(page: Page, nested = false) {
     source.height = 360;
     const ctx = source.getContext('2d')!;
     const draw = () => {
+      if (w.glowLetterbox) {
+        ctx.fillStyle = '#e08020';
+        ctx.fillRect(0, 0, 640, 360);
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 318, 640, 42);
+        ctx.fillStyle = '#2060f0';
+        ctx.fillRect(0, 248, 160, 112);
+        return;
+      }
       if (w.glowStripe) {
         ctx.fillStyle = 'black';
         ctx.fillRect(0, 0, 640, 360);
@@ -119,7 +132,7 @@ async function setup(page: Page, nested = false) {
       if (args[0] === video) document.documentElement.dataset.frames = String(++samples);
       original.apply(this, args);
     } as typeof original;
-  }, nested);
+  }, { preview: nested, savedPanel });
   await page.addScriptTag({
     path: nested ? 'preview/ffz-extra-preview.user.js' : 'dist/ffz-extra.user.js',
   });
@@ -144,327 +157,223 @@ async function bluePixels(page: Page, stage: Locator, positions: number[][]) {
   );
 }
 
-test('default glow responds to blur and follows FFZ pause and buffer fading', async ({ page }) => {
-  const issues = await setup(page);
+
+test('lights both regions with a shared rounded mask and supports independent visibility', async ({ page }) => {
+  await page.setViewportSize({ width: 1140, height: 680 });
+  const issues = await setup(page, true);
   const stage = page.locator('.video-player__container');
-  const strip = stage.locator('[data-ffz-ambient-clip]').first();
-  const video = stage.locator('video');
-  await expect(strip).toHaveCSS('mask-image', /linear-gradient/);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.glowStripe = true;
-    w.setOption('blur', 0);
-    w.setOption('dim', 0);
-    w.setOption('saturation', 100);
-    w.setOption('smooth', 0);
+  await stage.evaluate((el) => {
+    el.style.width = '1000px';
+    const panel = document.createElement('section');
+    panel.id = 'live-channel-stream-information';
+    panel.style.cssText = 'width:1000px;height:190px;background:black;color:white';
+    panel.innerHTML = '<button>Follow</button>';
+    el.after(panel);
   });
-  const pixels = () => bluePixels(page, stage, [[77, 180], [77, 105], [77, 130], [77, 140]]);
-  await expect.poll(async () => {
-    const [, , below, above] = await pixels();
-    return above - below;
-  }).toBeGreaterThan(180);
-  const [white, unblurredShoulder] = await pixels();
-  expect(unblurredShoulder).toBeLessThan(40);
-  expect(white).toBeGreaterThan(225);
+  const panel = page.locator('#live-channel-stream-information');
+  const strips = stage.locator('canvas[data-ffz-ambient]');
+  const glow = panel.locator('[data-ffz-ambient-panel] canvas');
+  const set = (key: string, value: number | boolean) =>
+    page.evaluate(([key, value]) => (window as any).setOption(key, value), [key, value]);
+  await expect(strips).toHaveCount(2);
+  await expect(glow).toBeVisible();
 
-  await page.evaluate(() => (window as any).setOption('blur', 64));
-  const [peak, shoulder, below, above] = await pixels();
-  expect(peak).toBeLessThan(white - 45);
-  expect(shoulder).toBeGreaterThan(unblurredShoulder + 10);
-  expect(above - below).toBeLessThan(35);
+  await page.evaluate(() => { (window as any).glowColors = ['#3040d0', '#3040d0']; });
+  await set('dim', 0);
+  await set('saturation', 100);
+  await set('smooth', 0);
+  await set('panel', true);
+  await expect(glow).toBeVisible();
+  await expect(strips.first()).toHaveCSS('mask-image', /data:image/);
+  const mask = await glow.evaluate((el) => el.style.maskImage);
+  expect(await strips.first().evaluate((el) => el.style.maskImage)).toBe(mask);
+  const side = () => bluePixels(page, stage, [
+    [170, 180], [100, 180], [170, 4], [170, 355], [3, 180],
+    [829, 180], [829, 4], [829, 355],
+  ]);
+  await expect.poll(async () => (await side())[0]).toBeGreaterThan(185);
+  const [seam, away, topLeft, bottomLeft, far, right, topRight, bottomRight] = await side();
+  expect(seam).toBeGreaterThan(away + 35);
+  expect(Math.min(topLeft, bottomLeft)).toBeGreaterThan(seam * 0.9);
+  expect(Math.min(topRight, bottomRight)).toBeGreaterThan(right * 0.9);
+  expect(far).toBeLessThan(40);
 
-  await page.evaluate(() => (window as any).setPlayerFade(true));
-  await expect(strip).toHaveCSS('filter', 'none');
-  await stage.evaluate((el) => (el.dataset.buffering = 'true'));
-  await expect(strip).toHaveCSS('filter', 'grayscale(0.25) brightness(0.5)');
-  expect((await pixels())[0]).toBeCloseTo(peak / 2, -1);
-  await stage.evaluate((el) => (el.dataset.buffering = 'false'));
-  await expect(strip).toHaveCSS('filter', 'none');
+  const below = () => bluePixels(page, panel, [[500, 13], [500, 90], [500, 177], [170, 4]]);
+  const [top, middle, bottom, adjoining] = await below();
+  expect(top).toBeGreaterThan(middle + 50);
+  expect(bottom).toBeLessThan(6);
+  const [above] = await bluePixels(page, stage, [[170, 355]]);
+  expect(Math.abs(adjoining - above)).toBeLessThan(30);
+  expect(adjoining).toBeGreaterThan(100);
+  await panel.getByRole('button', { name: 'Follow' }).click();
 
-  await video.evaluate((v: HTMLVideoElement) => v.pause());
-  await stage.evaluate((el) => (el.dataset.paused = 'true'));
-  await expect(strip).toHaveCSS('filter', 'grayscale(0.25) brightness(0.5)');
+  await expect(glow).toHaveCSS('width', '1150px');
+  await stage.evaluate((el) => {
+    el.style.width = '900px';
+    (el.nextElementSibling as HTMLElement).style.width = '900px';
+  });
+  await expect(glow).toHaveCSS('width', '1035px');
+  await expect(strips.first()).toHaveCSS('width', '1035px');
+  const removed = await page.evaluate(() => ['method', 'reach'].map(key =>
+    window.FrankerFaceZ!.get()!.settings.get('ffz-extra-preview.ambient.' + key)));
+  expect(removed).toEqual([undefined, undefined]);
+  await set('', false);
+  await expect(strips).toHaveCount(0);
+  await expect(glow).toBeVisible();
+  await set('panel', false);
+  await expect(glow).toHaveCount(0);
+  const frames = await page.locator('html').getAttribute('data-frames');
+  await page.waitForTimeout(180);
+  await expect(page.locator('html')).toHaveAttribute('data-frames', frames!);
+  expect(issues).toEqual([]);
+});
+
+test('the glow uses the cached frame after pausing and pauses sampling in the background', async ({ page }) => {
+  const issues = await setup(page, true);
+  const canvas = page.locator('canvas[data-ffz-ambient]').first();
+  await expect(canvas).toBeVisible();
+  const before = await canvas.evaluate(el => el.style.maskImage);
+  await page.locator('video').evaluate((v: HTMLVideoElement) => {
+    v.pause();
+    v.srcObject = null;
+    v.style.opacity = '0';
+  });
+  await page.evaluate(() => {
+    (document.querySelector('.video-player__container') as HTMLElement).style.width = '900px';
+  });
+  await expect(canvas).toHaveCSS('width', '1035px');
+  await expect(canvas).toHaveCSS('filter', 'blur(48px) brightness(0.4) saturate(0.9)');
+  expect(await canvas.evaluate(el => el.style.maskImage)).not.toBe(before);
+  await expect(canvas).toBeVisible();
   const html = page.locator('html');
   const held = await html.getAttribute('data-frames');
-  await page.evaluate(() => (window as any).setPlayerFade(false));
-  await expect(strip).toHaveCSS('filter', 'none');
-  expect((await pixels())[0]).toBeCloseTo(peak, -1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(150);
   await expect(html).toHaveAttribute('data-frames', held!);
   expect(issues).toEqual([]);
 });
 
-test('diffused glow mixes nearby colors and fades outward, including on paused resize', async ({
-  page,
-}) => {
-  const issues = await setup(page);
-  const strips = page.locator('canvas[data-ffz-ambient]');
+test('a bright large halo fades into the page before the bottom of the stream panel', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 550 });
+  await setup(page, true);
   const stage = page.locator('.video-player__container');
-  const video = page.locator('video');
-  await page.evaluate(() => {
+  await stage.evaluate((el) => {
+    el.style.width = '1000px';
+    const panel = document.createElement('section');
+    panel.id = 'live-channel-stream-information';
+    panel.style.cssText = 'width:1000px;height:100px;background:rgb(14,14,16)';
+    panel.innerHTML = '<div><div class="divider" style="border-top:1px solid rgba(83,83,95,0.48);height:90px"><button>Follow</button></div></div>';
+    const next = document.createElement('section');
+    next.id = 'below-stream-panel';
+    next.style.cssText = 'width:1000px;height:32px;background:rgb(14,14,16)';
+    el.after(panel, next);
     const w = window as any;
     w.glowColors = ['#3040d0', '#3040d0'];
-    w.setOption('blur', 0);
     w.setOption('dim', 0);
     w.setOption('saturation', 100);
     w.setOption('smooth', 0);
-    w.setOption('method', 3);
+    w.setOption('panel', true);
   });
-  await expect(strips).toHaveCount(2);
-  const red = () =>
-    strips.evaluateAll((els) =>
-      (els as HTMLCanvasElement[]).map(
-        (c) => c.getContext('2d')!.getImageData(0, Math.floor(c.height / 2), 1, 1).data[0],
-      ),
-    );
-  const samples = async () => Number(await page.locator('html').getAttribute('data-frames'));
-  await expect.poll(async () => (await red()).every((r) => r > 40 && r < 60)).toBe(true);
-  const baseline = await red();
-  await page.evaluate(() => ((window as any).glowColors[1] = '#f02020'));
-  await expect.poll(async () => (await red()).every((r, i) => r > baseline[i] + 25)).toBe(true);
-  const center = await red();
-  await page.evaluate(() => ((window as any).glowColors[0] = '#f02020'));
-  await expect.poll(async () => (await red())[0]).toBeGreaterThan(center[0] + 110);
-  expect((await red())[1]).toBeCloseTo(center[1], 0);
-  await page.evaluate(() => ((window as any).glowColors = ['#3040d0', '#3040d0']));
-  await expect.poll(async () => (await red()).every((r) => r > 40 && r < 60)).toBe(true);
-  await video.evaluate((v: HTMLVideoElement) => {
-    v.pause();
-    v.srcObject = null;
-  });
+  const panel = page.locator('#live-channel-stream-information');
+  const divider = panel.locator('.divider');
+  await expect(panel.locator('[data-ffz-ambient-panel] canvas')).toBeVisible();
+  await expect(divider).toHaveCSS('border-top-color', 'rgba(83, 83, 95, 0.48)');
 
-  const fade = async (positions: number[][], edgeRatio: number) => {
-    const [near, mid, far] = await bluePixels(page, stage, positions);
-    expect(near).toBeGreaterThan(180);
-    expect(Math.abs(mid / near - (1 + edgeRatio) / 2)).toBeLessThan(0.05);
-    expect(Math.abs(far / near - edgeRatio)).toBeLessThan(0.05);
-  };
-  await fade([[78, 180], [40, 180], [1, 180]], 0.4);
-  const held = await samples();
-  await page.evaluate(() => (window as any).setOption('falloff', 0));
-  const [evenNear, evenFar] = await bluePixels(page, stage, [[78, 180], [1, 180]]);
-  expect(evenNear).toBeGreaterThan(180);
-  expect(evenFar).toBeCloseTo(evenNear, 0);
-  await stage.evaluate((e) => {
-    e.style.width = '640px';
-    e.style.height = '480px';
+  const side = () => bluePixels(page, stage, [[70, 358], [5, 180], [40, 180], [994, 180]]);
+  await expect.poll(async () => (await side())[0]).toBeGreaterThan(100);
+  const [above, left, inside, right] = await side();
+  expect(inside).toBeGreaterThan(35);
+  expect(left).toBeLessThan(40);
+  expect(right).toBeLessThan(40);
+  const [below, upper, middle, tail, last, bottom] = await bluePixels(page, panel, [
+    [70, 1], [500, 20], [500, 55], [500, 82], [500, 94], [500, 99],
+  ]);
+  const [background] = await bluePixels(page, page.locator('#below-stream-panel'), [[500, 1]]);
+  expect(Math.abs(above - below)).toBeLessThan(15);
+  expect(upper).toBeGreaterThan(middle + 50);
+  expect(middle).toBeGreaterThan(tail + 25);
+  expect(tail).toBeLessThan(background + 15);
+  expect(last).toBe(background);
+  expect(bottom).toBe(background);
+});
+
+test('uses fixed nearest-edge colors and a 48 pixel blur with a 60% default dimmer', async ({ page }) => {
+  const issues = await setup(page, true);
+  const stage = page.locator('.video-player__container');
+  await stage.evaluate((el) => {
+    el.style.width = '640px';
+    const panel = document.createElement('section');
+    panel.id = 'live-channel-stream-information';
+    panel.style.cssText = 'width:640px;height:100px;background:rgb(14,14,16)';
+    el.after(panel);
+    const w = window as any;
+    w.glowLetterbox = true;
+    w.setOption('saturation', 100);
+    w.setOption('smooth', 0);
+    w.setOption('panel', true);
   });
-  await expect(strips.first().locator('..')).toHaveCSS('height', '60px');
-  await page.evaluate(() => (window as any).setOption('falloff', 100));
-  const [bright, dark] = await bluePixels(page, stage, [[320, 58], [320, 1]]);
-  expect(bright).toBeGreaterThan(180);
-  expect(dark).toBeLessThan(10);
-  await page.evaluate(() => (window as any).setOption('falloff', 75));
-  await fade([[320, 58], [320, 30], [320, 1]], 0.25);
-  expect(await samples()).toBe(held);
-  await stage.evaluate((e) => (e.style.height = '360px'));
-  await expect(strips.first()).toBeHidden();
-  expect(await samples()).toBe(held);
+  const panel = page.locator('#live-channel-stream-information');
+  const canvas = panel.locator('[data-ffz-ambient-panel] canvas');
+  await expect(canvas).toHaveCSS('filter', 'blur(48px) brightness(0.4)');
+  const removed = await page.evaluate(() => ['source', 'blur', 'horizontalStrength', 'horizontalWidth'].map(key =>
+    window.FrankerFaceZ!.get()!.settings.get('ffz-extra-preview.ambient.' + key)));
+  expect(removed).toEqual([undefined, undefined, undefined, undefined]);
+  await page.evaluate(() => (window as any).setOption('dim', 0));
+  await expect(canvas).toHaveCSS('filter', 'blur(48px)');
+  const colors = () => bluePixels(page, panel, [[80, 10], [560, 10]]);
+  await expect.poll(async () => (await colors())[0]).toBeGreaterThan(50);
+  expect((await colors())[1]).toBeLessThan(18);
   expect(issues).toEqual([]);
 });
 
-test('holds paused lighting, adapts to resize and stops on disable or exact fit', async ({
-  page,
-}) => {
-  const issues = await setup(page);
-  const strips = page.locator('canvas[data-ffz-ambient]');
+test('keeps the natural halo at the player crop in theater without coloring the chat', async ({ page }) => {
+  await page.setViewportSize({ width: 930, height: 700 });
+  const issues = await setup(page, true);
   const stage = page.locator('.video-player__container');
-  await expect(strips).toHaveCount(2);
-  const option = (name: string, value: number | boolean) =>
-    page.evaluate(([k, v]) => (window as any).setOption(k, v), [name, value]);
-  await option('method', 0);
-  await expect(strips.first()).toHaveCSS('filter', 'blur(24px) brightness(0.6) saturate(0.9)');
-  await option('blur', 0);
-  await option('dim', 0);
-  await option('saturation', 100);
-  await option('smooth', 50);
-  await expect(strips.first()).toHaveCSS('width', '80px');
-  await expect(strips.last()).toHaveCSS('pointer-events', 'none');
-  const samples = async () => Number(await page.locator('html').getAttribute('data-frames'));
-  await expect.poll(samples).toBeGreaterThan(2);
-  const colors = await strips.evaluateAll((els) =>
-    els.map((node) =>
-      Array.from((node as HTMLCanvasElement).getContext('2d')!.getImageData(30, 140, 1, 1).data),
-    ),
-  );
-  expect(colors[0][2]).toBeGreaterThan(colors[0][0] + 45);
-  expect(colors[1][0]).toBeGreaterThan(colors[1][2] + 45);
-  const edges = () =>
-    strips.evaluateAll((els) =>
-      els.map((el, i) => {
-        const canvas = el as HTMLCanvasElement;
-        const ctx = canvas.getContext('2d')!;
-        const vertical = canvas.width < canvas.height;
-        const length = vertical ? canvas.width : canvas.height;
-        const green = [0, 9, 10, 20].map((distance) => {
-          const p = i ? distance : length - 1 - distance;
-          return ctx.getImageData(vertical ? p : 140, vertical ? 140 : p, 1, 1).data[1] > 170;
-        });
-        return [canvas.width, canvas.height, green];
-      }),
-    );
-  await expect(strips.first()).toHaveCSS('filter', 'none');
-  // Zoom leaves the green marker on the outer boundary, with no flip.
-  expect(await edges()).toEqual(Array(2).fill([80, 360, [false, false, false, false]]));
-  const outside = () =>
-    strips.evaluateAll((els) =>
-      els.map((el, i) => {
-        const c = el as HTMLCanvasElement;
-        const ctx = c.getContext('2d')!;
-        return (
-          (c.width < c.height
-            ? ctx.getImageData(i ? c.width - 2 : 1, 140, 1, 1)
-            : ctx.getImageData(140, i ? c.height - 2 : 1, 1, 1)
-          ).data[1] > 170
-        );
-      }),
-    );
-  expect(await outside()).toEqual([true, true]);
-  const method = async (value: number) => {
-    await option('method', value);
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
-  };
-  await option('fps', 10);
-  await method(0);
-  // A scene change must produce intermediate display values between video samples.
-  const changes = await page.evaluate(async () => {
+  await stage.evaluate((el) => {
+    el.style.width = '640px';
+    el.style.height = '640px';
+    el.style.overflow = 'hidden';
+    const root = document.createElement('div');
+    root.id = 'player-layout';
+    el.before(root);
+    root.append(el);
+    const chat = document.createElement('aside');
+    chat.id = 'chat';
+    chat.style.cssText = 'position:absolute;left:648px;top:8px;width:250px;height:640px;background:rgb(14,14,16)';
+    root.after(chat);
     const w = window as any;
-    const ctx = document
-      .querySelector<HTMLCanvasElement>('canvas[data-ffz-ambient]')!
-      .getContext('2d')!;
-    const frames = new Map<string, Set<number>>();
-    w.flash = true;
-    const start = performance.now();
-    while (performance.now() - start < 1250) {
-      await new Promise((r) => requestAnimationFrame(r));
-      const value = ctx.getImageData(30, 140, 1, 1).data[0];
-      const key = document.documentElement.dataset.frames!;
-      if (!frames.has(key)) frames.set(key, new Set());
-      if (value > 32 && value < 230) frames.get(key)!.add(value);
-    }
-    return [
-      Math.max(...Array.from(frames.values(), (s) => s.size)),
-      ctx.getImageData(30, 140, 1, 1).data[0],
-    ];
+    w.glowColors = ['#3040d0', '#3040d0'];
+    w.setOption('dim', 0);
+    w.setOption('saturation', 100);
+    w.setOption('smooth', 0);
   });
-  expect(changes[0]).toBeGreaterThan(1);
-  expect(changes[1]).toBeGreaterThan(230);
-  await option('smooth', 0);
-  await method(1);
-  expect(await edges()).toEqual(Array(2).fill([80, 360, [true, true, true, true]]));
-  // Resizing preserves the stretched edge across the new 55px bars.
-  await stage.evaluate((e) => {
-    e.style.width = '430px';
-    e.style.height = '180px';
-  });
-  await expect(strips.first()).toHaveCSS('width', '55px');
-  const scaled = await strips.evaluateAll((els) =>
-    els.map((el, i) => {
-      const ctx = (el as HTMLCanvasElement).getContext('2d')!;
-      return [0, 4, 5, 10].map((n) => ctx.getImageData(i ? n : 54 - n, 80, 1, 1).data[1] > 170);
-    }),
-  );
-  expect(scaled).toEqual([
-    [true, true, true, true],
-    [true, true, true, true],
-  ]);
-  await stage.evaluate((e) => {
-    e.style.width = '800px';
-    e.style.height = '360px';
-  });
-  await expect(strips.first()).toHaveCSS('width', '80px');
-  await option('blur', 12);
-  await option('dim', 40);
-  await option('saturation', 125);
-  await option('fps', 30);
-  await expect(strips.first()).toHaveCSS('filter', 'blur(12px) brightness(0.6) saturate(1.25)');
-  await expect(strips.first().locator('..')).toHaveCSS('width', '80px');
-  await expect(strips.first().locator('..')).toHaveCSS('overflow', 'hidden');
-  await option('blur', 0);
-  await stage.evaluate((e) => (e.style.width = '640px'));
-  await expect(strips).toHaveCount(0);
-  const previous = await samples();
-  await page.waitForTimeout(320);
-  expect(await samples()).toBe(previous);
-  await stage.evaluate((e) => (e.style.height = '480px'));
-  await expect(strips).toHaveCount(2);
-  await expect(strips.first()).toHaveCSS('height', '60px');
-  expect(await edges()).toEqual(Array(2).fill([640, 60, [true, true, true, true]]));
-  await method(0);
-  expect(await outside()).toEqual([true, true]);
-  expect(await edges()).toEqual(Array(2).fill([640, 60, [false, false, false, false]]));
-  await method(1);
-  expect(await edges()).toEqual(Array(2).fill([640, 60, [true, true, true, true]]));
-  await option('smooth', 70);
-  await option('blur', 48);
-  await page.locator('video').evaluate((v) => (v as HTMLVideoElement).pause());
-  await expect(strips).toHaveCount(2);
-  await expect(strips.first()).toHaveCSS('filter', /blur\(48px\)/);
-  const frozen = async () => {
-    await page.waitForTimeout(150);
-    const n = await samples();
-    await page.waitForTimeout(310);
-    expect(await samples()).toBe(n);
-    await expect(strips).toHaveCount(2);
-    expect(
-      await strips
-        .first()
-        .evaluate((el) =>
-          Array.from(
-            (el as HTMLCanvasElement)
-              .getContext('2d')!
-              .getImageData(155, 155, 1, 1)
-              .data.slice(0, 3),
-          ).some((n) => n > 60),
-        ),
-    ).toBe(true);
-  };
-  await frozen();
-  await stage.evaluate((e) => {
-    e.style.height = '360px';
-    e.style.width = '800px';
-  });
-  await expect(strips.first().locator('..')).toHaveCSS('width', '80px');
-  await frozen();
-  await option('', false);
-  await expect(strips).toHaveCount(0);
-  await option('', true);
-  await expect(strips).toHaveCount(2);
-  await page.locator('video').evaluate((v) => (v.style.objectFit = 'cover'));
-  await expect(strips).toHaveCount(0);
-  await page.locator('video').evaluate((v) => (v.style.objectFit = 'contain'));
-  await expect(strips).toHaveCount(2);
-  await option('blur', 16);
-  await expect(strips.first()).toHaveCSS('filter', /blur\(16px\)/);
-  await frozen();
-  const held = await samples();
-  await page.locator('video').evaluate((v) => (v as HTMLVideoElement).play());
-  await expect.poll(samples).toBeGreaterThan(held + 12);
-  await expect(strips).toHaveCount(2);
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await expect(strips).toHaveCount(0);
-  const hiddenSamples = await samples();
-  await page.waitForTimeout(250);
-  expect(await samples()).toBe(hiddenSamples);
-  await page.evaluate(() => {
-    Reflect.deleteProperty(document, 'hidden');
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await expect(strips).toHaveCount(2);
-  await page.locator('video').evaluate((v) => (v.style.objectFit = 'cover'));
-  await expect(strips).toHaveCount(0);
-  await page.locator('video').evaluate((v) => (v.style.objectFit = 'contain'));
-  await expect(strips).toHaveCount(2);
-  await option('', false);
-  await expect(strips).toHaveCount(0);
-  await expect(stage).toHaveCSS('position', 'static');
+  const settings = await page.evaluate(() => ['verticalWidth','verticalStrength'].map(key =>
+    window.FrankerFaceZ!.get()!.settings.get('ffz-extra-preview.ambient.' + key)));
+  expect(settings).toEqual([undefined, undefined]);
+  const samples = () => bluePixels(page, stage, [[320, 4], [5, 128], [320, 635], [320, 128]]);
+  await expect.poll(async () => (await samples())[3]).toBeGreaterThan(185);
+  const [normalTop, normalSide, normalBottom] = await samples();
+  const chatPixels = () => bluePixels(page, page.locator('#chat'), [[0, 64], [3, 130]]);
+  const originalChat = await chatPixels();
+  expect(normalTop).toBeLessThan(10);
+  expect(normalBottom).toBeLessThan(10);
+
+  const layout = page.locator('#player-layout');
+  await layout.evaluate(el => el.classList.add('persistent-player--theatre'));
+  await expect.poll(async () => (await samples())[0]).toBeGreaterThan(90);
+  const [theaterTop, theaterSide, theaterBottom] = await samples();
+  expect(theaterTop).toBeGreaterThan(90);
+  expect(theaterBottom).toBeGreaterThan(90);
+  expect(theaterSide).toBeGreaterThan(normalSide + 45);
+  const theaterChat = await chatPixels();
+  for (const [i, value] of theaterChat.entries()) expect(Math.abs(value - originalChat[i])).toBeLessThan(2);
+
+  await layout.evaluate(el => el.classList.remove('persistent-player--theatre'));
+  await expect.poll(async () => (await samples())[0]).toBeLessThan(10);
   expect(issues).toEqual([]);
 });
 
@@ -494,10 +403,10 @@ test('keeps the last rendered colors if a paused player hides the video, covers 
   });
   await page.waitForTimeout(180);
   await expect(light).toHaveCount(2);
-  const verify = async () => {
+  const verify = async (sameCanvas = true) => {
     await expect(light).toHaveCount(2);
-    await expect(light.first()).toHaveCSS('filter', /blur\(24px\)/);
-    expect(await light.first().evaluate((c) => c === (window as any).held)).toBe(true);
+    await expect(light.first()).toHaveCSS('filter', /blur\(48px\)/);
+    if (sameCanvas) expect(await light.first().evaluate((c) => c === (window as any).held)).toBe(true);
     expect(
       await light.first().evaluate((c) => {
         const clip = c.parentElement!;
@@ -534,7 +443,7 @@ test('keeps the last rendered colors if a paused player hides the video, covers 
   await expect(light.first().locator('..')).toBeHidden();
   await player.evaluate((e) => (e.style.width = '740px'));
   await expect(light.first().locator('..')).toHaveCSS('width', '50px');
-  await verify();
+  await verify(false);
   await page.evaluate(async () => {
     const v = document.querySelector('video')!;
     document.querySelector('#still')!.remove();
@@ -645,10 +554,10 @@ test('keeps paused strips inside video-ref below nested Twitch controls and the 
   page,
 }) => {
   const issues = await setup(page, true);
-  await page.evaluate(() => (window as any).setOption('method', 0));
   const ref = page.locator('.video-ref');
   const lights = ref.locator('canvas[data-ffz-ambient]');
   await expect(lights).toHaveCount(2);
+  await expect(lights.first()).toBeVisible();
   // A second, hidden control group outside video-ref is not the visible HUD.
   await ref.evaluate((el) => {
     const panel = document.createElement('div');
@@ -703,5 +612,135 @@ test('keeps paused strips inside video-ref below nested Twitch controls and the 
   });
   await page.locator('video').evaluate((v) => (v as HTMLVideoElement).play());
   await check();
+  expect(issues).toEqual([]);
+});
+
+test('restores panel glow after an in-page channel transition without resizing the player', async ({ page }) => {
+  const issues = await setup(page);
+  await page.evaluate(() => {
+    const player = document.querySelector('.video-player__container') as HTMLElement;
+    const wrapper = document.createElement('div');
+    wrapper.id = 'stream-info-wrapper';
+    wrapper.innerHTML = '<section id="live-channel-stream-information" style="width:800px;height:80px">First channel</section>';
+    player.after(wrapper);
+    (window as any).setOption('', false);
+    (window as any).setOption('panel', true);
+  });
+  const panel = page.locator('#live-channel-stream-information');
+  const wrapper = page.locator('#stream-info-wrapper');
+  const glow = panel.locator('[data-ffz-ambient-panel]');
+  await expect(glow.locator('canvas')).toBeVisible();
+
+  // Twitch can reuse the information section inside a temporary hidden wrapper.
+  await page.evaluate(() => {
+    (document.querySelector('#stream-info-wrapper') as HTMLElement).style.visibility = 'hidden';
+    history.pushState({}, '', '/secondchannel');
+  });
+  await expect(glow).toHaveCount(0);
+  await panel.evaluate((section) => { section.textContent = 'Second channel'; });
+  await wrapper.evaluate((el) => { el.style.visibility = 'visible'; });
+  await expect(glow.locator('canvas')).toBeVisible({ timeout: 2000 });
+
+  // A React content update may replace the children of the same section.
+  await panel.evaluate((section) => { section.textContent = 'Updated stream title'; });
+  await expect(glow).toHaveCount(1, { timeout: 2000 });
+  await expect(glow.locator('canvas')).toBeVisible();
+  expect(issues).toEqual([]);
+});
+
+test('keeps the same panel glow while a sidebar card opens an accessibility dialog', async ({ page }) => {
+  const issues = await setup(page);
+  await page.evaluate(() => {
+    const root = document.querySelector('main')!;
+    const panel = document.createElement('section');
+    panel.id = 'live-channel-stream-information';
+    panel.style.cssText = 'width:800px;height:80px';
+    root.append(panel);
+    const sidebar = document.createElement('aside');
+    sidebar.style.cssText = 'position:absolute;left:825px;top:50px';
+    sidebar.innerHTML = '<button>Another channel</button>';
+    root.append(sidebar);
+    sidebar.addEventListener('mouseenter', () => {
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'false');
+      dialog.textContent = 'Channel information';
+      document.body.append(dialog);
+      root.setAttribute('aria-hidden', 'true');
+    });
+    sidebar.addEventListener('mouseleave', () => {
+      root.removeAttribute('aria-hidden');
+      document.querySelector('[role="dialog"]')?.remove();
+    });
+    (window as any).setOption('', false);
+    (window as any).setOption('panel', true);
+  });
+  const glow = page.locator('[data-ffz-ambient-panel]');
+  await expect(glow.locator('canvas')).toBeVisible();
+  const initial = await glow.elementHandle();
+  const frameCount = () => page.evaluate(() => Number(document.documentElement.dataset.frames));
+  const frames = await frameCount();
+  await page.getByRole('button', { name: 'Another channel' }).hover();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.locator('main')).toHaveAttribute('aria-hidden', 'true');
+  await expect.poll(frameCount).toBeGreaterThan(frames + 3);
+  expect(await glow.evaluate((e, before) => e === before, initial!)).toBe(true);
+  await page.mouse.move(700, 40);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(glow.locator('canvas')).toBeVisible();
+  expect(issues).toEqual([]);
+});
+
+
+test('honors an existing panel opt-out in the stable build', async ({ page }) => {
+  const issues = await setup(page, false, false);
+  await page.evaluate(() => {
+    const panel = document.createElement('section');
+    panel.id = 'live-channel-stream-information';
+    panel.style.cssText = 'width:800px;height:100px';
+    document.querySelector('.video-player__container')!.after(panel);
+  });
+  const panel = page.locator('[data-ffz-ambient-panel="ffz-extra"]');
+  await expect(page.locator('canvas[data-ffz-ambient="ffz-extra"]')).toHaveCount(2);
+  await expect(panel).toHaveCount(0);
+  await page.evaluate(() => (window as any).setOption('panel', true));
+  await expect(panel.locator('canvas')).toBeVisible();
+  expect(issues).toEqual([]);
+});
+
+test('both regions follow FFZ buffering and stop reading frames while the tab is hidden', async ({ page }) => {
+  const issues = await setup(page);
+  const stage = page.locator('.video-player__container');
+  await stage.evaluate((el) => {
+    const panel = document.createElement('section');
+    panel.id = 'live-channel-stream-information';
+    panel.style.cssText = 'width:800px;height:100px';
+    el.after(panel);
+  });
+  const strip = page.locator('[data-ffz-ambient-clip]').first();
+  const panel = page.locator('[data-ffz-ambient-panel]');
+  await expect(panel.locator('canvas')).toBeVisible();
+  const pinned = await panel.elementHandle();
+  await page.evaluate(() => (window as any).setPlayerFade(true));
+  await stage.evaluate((el) => (el.dataset.buffering = 'true'));
+  await expect(strip).toHaveCSS('filter', 'grayscale(0.25) brightness(0.5)');
+  await expect(panel).toHaveCSS('filter', 'grayscale(0.25) brightness(0.5)');
+  await stage.evaluate((el) => (el.dataset.buffering = 'false'));
+  await expect(panel).toHaveCSS('filter', 'none');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const frames = page.locator('html');
+  const held = await frames.getAttribute('data-frames');
+  await page.waitForTimeout(200);
+  await expect(frames).toHaveAttribute('data-frames', held!);
+  expect(await panel.evaluate((el, prev) => el === prev, pinned!)).toBe(true);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'visibilityState');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(async () => Number(await frames.getAttribute('data-frames'))).toBeGreaterThan(Number(held));
+  expect(await panel.evaluate((el, prev) => el === prev, pinned!)).toBe(true);
   expect(issues).toEqual([]);
 });
