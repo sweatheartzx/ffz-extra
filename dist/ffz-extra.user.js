@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FFZ Extra
 // @namespace    https://github.com/sweatheartzx/ffz-extra
-// @version      0.5.3
+// @version      0.5.4
 // @description  Extra features and tweaks for Twitch.
 // @homepageURL  https://github.com/sweatheartzx/ffz-extra
 // @updateURL    https://raw.githubusercontent.com/sweatheartzx/ffz-extra/main/dist/ffz-extra.meta.js
@@ -47,7 +47,7 @@
     saturation: "Saturation",
     saturationInfo: "Below 100%, colors look more muted. Above 100%, they look more vivid than in the video.",
     frameRate: "Refresh rate",
-    rateInfo: "Higher rates help the lighting follow fast motion. Lower rates reduce browser load.",
+    rateInfo: "How often the glow samples colors from the video. Without graphics acceleration, this also limits redraws during transitions.",
     original: "Match video",
     from: "From ",
     to: " to ",
@@ -99,7 +99,7 @@
     saturation: "Насыщенность",
     saturationInfo: "При значениях ниже 100% цвета становятся более приглушёнными, выше 100% — более насыщенными.",
     frameRate: "Частота обновления",
-    rateInfo: "Высокая частота помогает подсветке успевать за движением в кадре. Низкая снижает нагрузку на браузер.",
+    rateInfo: "Как часто свечение считывает цвета видео. Без аппаратного ускорения этот параметр также ограничивает перерисовку переходов.",
     original: "Как у видео",
     from: "С ",
     to: " по ",
@@ -172,6 +172,24 @@
   var HALO_LAYOUT_INTERVAL = 120;
   function hidden() {
     return document.visibilityState === "hidden" || document.hidden;
+  }
+  function hasGraphicsAcceleration() {
+    const probe = document.createElement("canvas");
+    probe.width = probe.height = 1;
+    try {
+      const gl = probe.getContext("webgl", { failIfMajorPerformanceCaveat: true });
+      if (!gl) return false;
+      try {
+        if (gl.isContextLost()) return false;
+        const info = gl.getExtension("WEBGL_debug_renderer_info");
+        const renderer = gl.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+        return !/swiftshader|llvmpipe|softpipe|software|microsoft basic render|\bwarp\b/i.test(renderer);
+      } finally {
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      }
+    } catch {
+      return false;
+    }
   }
   var THEATER_SETTING = "layout.is-theater-mode";
   var THEATER_PLAYER = ".persistent-player--theatre, .video-player--theatre, .channel-page__video-player--theatre-mode";
@@ -605,10 +623,11 @@
     let mixing = false;
     let painted = false;
     let needsSample = !saved;
-    const { smooth, fps } = options;
+    const { economical, smooth, fps } = options;
     const interval = fps ? 1e3 / fps : 0;
-    function nextUpdate(deadline, time) {
-      return (deadline && time - deadline < interval ? deadline : time) + interval;
+    const mixInterval = economical ? interval : 0;
+    function nextUpdate(deadline, time, interval2) {
+      return (deadline && time - deadline < interval2 ? deadline : time) + interval2;
     }
     function paint(next, time, immediate) {
       for (const surface of surfaces) {
@@ -620,7 +639,7 @@
       lastSample = time;
       if (!mixing) {
         lastMix = time;
-        mixDue = time + interval;
+        mixDue = time + mixInterval;
       }
       painted = true;
     }
@@ -659,7 +678,7 @@
           retryAt = 0;
           previous = position;
           needsSample = false;
-          due = nextUpdate(due, time);
+          due = nextUpdate(due, time, interval);
         } catch {
           retryAt = time + 500 * 2 ** Math.min(failures++, 4);
           queueFrame();
@@ -671,7 +690,7 @@
         for (const surface of surfaces)
           surface.mix(settled ? 1 : blendWeight(time - lastMix, smooth));
         lastMix = time;
-        mixDue = nextUpdate(mixDue, time);
+        mixDue = nextUpdate(mixDue, time, mixInterval);
         mixing = !settled;
       }
       if (!video.paused) queueFrame();
@@ -789,6 +808,7 @@
     let info = null;
     let layoutAncestors = /* @__PURE__ */ new Set();
     let layer;
+    let economical;
     let redraw = false, rebuild = false, disposed = false;
     let pending = 0;
     let lastLayout = 0;
@@ -927,7 +947,18 @@
       clear();
       if (!geometry && !below) return;
       if (!source && (next.seeking || next.readyState < 2)) return;
-      layer = lighting(next, wrap, nextHost, geometry, contentBars, below, options, theater, sameResolution ? source : void 0);
+      economical ??= !hasGraphicsAcceleration();
+      layer = lighting(
+        next,
+        wrap,
+        nextHost,
+        geometry,
+        contentBars,
+        below,
+        { ...options, economical },
+        theater,
+        sameResolution ? source : void 0
+      );
       lastLayout = performance.now();
       if (next.paused && source && sameResolution && !needsRedraw) layer?.freeze(geometry);
       else layer?.resume(!source || !sameResolution || needsRedraw);
@@ -2250,10 +2281,10 @@
       {
         name: NAME,
         description: labels.description,
-        version: "0.5.3",
+        version: "0.5.4",
         website: "https://github.com/sweatheartzx/ffz-extra"
       },
-      "0.5.3"
+      "0.5.4"
     );
   }
   var attempts = 0;

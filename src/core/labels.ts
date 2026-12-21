@@ -41,7 +41,8 @@ const english = {
   saturationInfo:
     'Below 100%, colors look more muted. Above 100%, they look more vivid than in the video.',
   frameRate: 'Refresh rate',
-  rateInfo: 'Higher rates help the lighting follow fast motion. Lower rates reduce browser load.',
+  rateInfo:
+    'How often the glow samples colors from the video. Without graphics acceleration, this also limits redraws during transitions.',
   original: 'Match video',
 
   from: 'From ',
@@ -101,7 +102,7 @@ const russian: typeof english = {
     'При значениях ниже 100% цвета становятся более приглушёнными, выше 100% — более насыщенными.',
   frameRate: 'Частота обновления',
   rateInfo:
-    'Высокая частота помогает подсветке успевать за движением в кадре. Низкая снижает нагрузку на браузер.',
+    'Как часто свечение считывает цвета видео. Без аппаратного ускорения этот параметр также ограничивает перерисовку переходов.',
   original: 'Как у видео',
 
   from: 'С ',

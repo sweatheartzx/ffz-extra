@@ -11,6 +11,27 @@ function hidden() {
   // FFZ may report document.hidden as false to preserve Twitch quality.
   return document.visibilityState === 'hidden' || document.hidden;
 }
+
+function hasGraphicsAcceleration() {
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 1;
+  try {
+    const gl = probe.getContext('webgl', { failIfMajorPerformanceCaveat: true });
+    if (!gl) return false;
+    try {
+      if (gl.isContextLost()) return false;
+      // Some browsers still allow software WebGL with the performance flag.
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      const renderer = gl.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+      return !/swiftshader|llvmpipe|softpipe|software|microsoft basic render|\bwarp\b/i.test(renderer);
+    } finally {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch {
+    return false;
+  }
+}
+
 const THEATER_SETTING = 'layout.is-theater-mode';
 const THEATER_PLAYER = '.persistent-player--theatre, .video-player--theatre, .channel-page__video-player--theatre-mode';
 const FADE_SETTING = 'player.fade-pause-buffer';
@@ -524,7 +545,8 @@ function panelStrip(
 
 function lighting(
   video: HTMLVideoElement, parent: HTMLElement, host: HTMLElement,
-  geometry: Bars | null, contentBars: Bars | null, panel: HTMLElement | null, options: LightingOptions, theater: boolean,
+  geometry: Bars | null, contentBars: Bars | null, panel: HTMLElement | null,
+  options: LightingOptions & { economical: boolean }, theater: boolean,
   saved?: Frame,
 ) {
   const path = location.pathname;
@@ -567,10 +589,11 @@ function lighting(
   let mixing = false;
   let painted = false;
   let needsSample = !saved;
-  const { smooth, fps } = options;
+  const { economical, smooth, fps } = options;
   const interval = fps ? 1000 / fps : 0;
+  const mixInterval = economical ? interval : 0;
 
-  function nextUpdate(deadline: number, time: number) {
+  function nextUpdate(deadline: number, time: number, interval: number) {
     return (deadline && time - deadline < interval ? deadline : time) + interval;
   }
 
@@ -584,7 +607,7 @@ function lighting(
     lastSample = time;
     if (!mixing) {
       lastMix = time;
-      mixDue = time + interval;
+      mixDue = time + mixInterval;
     }
     painted = true;
   }
@@ -628,7 +651,7 @@ function lighting(
         retryAt = 0;
         previous = position;
         needsSample = false;
-        due = nextUpdate(due, time);
+        due = nextUpdate(due, time, interval);
       } catch {
         // Retain the last visible glow and wait before asking the decoder again.
         retryAt = time + 500 * 2 ** Math.min(failures++, 4);
@@ -641,7 +664,7 @@ function lighting(
       for (const surface of surfaces)
         surface.mix(settled ? 1 : blendWeight(time - lastMix, smooth));
       lastMix = time;
-      mixDue = nextUpdate(mixDue, time);
+      mixDue = nextUpdate(mixDue, time, mixInterval);
       mixing = !settled;
     }
     // Use the browser's paint loop without registering callbacks on the video element.
@@ -759,6 +782,7 @@ export function startAmbient(initial: LightingOptions, settings: Settings) {
   let info: HTMLElement | null = null;
   let layoutAncestors = new Set<HTMLElement>();
   let layer: ReturnType<typeof lighting>;
+  let economical: boolean | undefined;
   let redraw = false, rebuild = false, disposed = false;
   let pending = 0;
   let lastLayout = 0;
@@ -927,7 +951,9 @@ export function startAmbient(initial: LightingOptions, settings: Settings) {
     clear();
     if (!geometry && !below) return;
     if (!source && (next.seeking || next.readyState < 2)) return;
-    layer = lighting(next, wrap, nextHost, geometry, contentBars, below, options, theater, sameResolution ? source : undefined);
+    economical ??= !hasGraphicsAcceleration();
+    layer = lighting(next, wrap, nextHost, geometry, contentBars, below,
+      { ...options, economical }, theater, sameResolution ? source : undefined);
     lastLayout = performance.now();
     if (next.paused && source && sameResolution && !needsRedraw) layer?.freeze(geometry);
     else layer?.resume(!source || !sameResolution || needsRedraw);

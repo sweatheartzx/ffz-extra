@@ -257,34 +257,75 @@ test('keeps the glow during draw errors and resumes sampling with a delay', asyn
   expect(issues).toEqual([]);
 });
 
-test('limits smoothed glow redraws to the configured rate', async ({ page }) => {
-  const issues = await setup(page);
-  const glow = page.locator('canvas[data-ffz-ambient]').first();
-  await expect(glow).toBeVisible();
-  const original = await glow.elementHandle();
-  await page.evaluate(() => (window as any).setOption('fps', 10));
-  await expect.poll(() => glow.evaluate((canvas, old) => canvas === old, original)).toBe(false);
-  const draws = await glow.evaluate(async (canvas) => {
-    const drawImage = CanvasRenderingContext2D.prototype.drawImage;
-    const times: number[] = [];
-    CanvasRenderingContext2D.prototype.drawImage = function (
-      this: CanvasRenderingContext2D,
-      ...args: Parameters<typeof drawImage>
-    ) {
-      if (this.canvas === canvas && this.globalCompositeOperation === 'copy') times.push(performance.now());
-      drawImage.apply(this, args);
-    } as typeof drawImage;
-    try {
-      await new Promise(resolve => setTimeout(resolve, 700));
-      return times;
-    } finally {
-      CanvasRenderingContext2D.prototype.drawImage = drawImage;
+for (const [title, renderer, economical] of [
+  ['caps redraws in Brave with GPU acceleration disabled', null, true],
+  ['draws intermediate frames when accelerated WebGL is available', 'ANGLE (Intel Graphics)', false],
+  ['caps redraws if WebGL reports a software renderer', 'ANGLE (SwiftShader)', true],
+] as const) {
+  test(title, async ({ page }) => {
+    if (renderer) await page.addInitScript((renderer) => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        type: string,
+        options?: WebGLContextAttributes,
+      ) {
+        if (type !== 'webgl') return getContext.call(this, type, options);
+        if (!options?.failIfMajorPerformanceCaveat) throw Error('Expected a hardware acceleration probe');
+        const data = document.documentElement.dataset;
+        data.webglProbes = String(Number(data.webglProbes ?? 0) + 1);
+        return {
+          isContextLost: () => false,
+          getParameter: () => renderer,
+          getExtension: (name: string) => name === 'WEBGL_lose_context' ? {
+            loseContext: () => { data.webglProbeReleased = 'true'; },
+          } : null,
+        };
+      } as typeof getContext;
+    }, renderer);
+
+    const issues = await setup(page);
+    const glow = page.locator('canvas[data-ffz-ambient]').first();
+    await expect(glow).toBeVisible();
+    const original = await glow.elementHandle();
+    await page.evaluate(() => {
+      (window as any).setOption('fps', 10);
+      (window as any).setOption('smooth', 100);
+    });
+    await expect.poll(() => glow.evaluate((canvas, old) => canvas === old, original)).toBe(false);
+    const { times, samples } = await glow.evaluate(async (canvas) => {
+      const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+      const times: number[] = [];
+      const firstSample = Number(document.documentElement.dataset.frames);
+      CanvasRenderingContext2D.prototype.drawImage = function (
+        this: CanvasRenderingContext2D,
+        ...args: Parameters<typeof drawImage>
+      ) {
+        if (this.canvas === canvas && this.globalCompositeOperation === 'copy') times.push(performance.now());
+        drawImage.apply(this, args);
+      } as typeof drawImage;
+      try {
+        await new Promise(resolve => setTimeout(resolve, 700));
+        return { times, samples: Number(document.documentElement.dataset.frames) - firstSample };
+      } finally {
+        CanvasRenderingContext2D.prototype.drawImage = drawImage;
+      }
+    });
+    expect(samples).toBeGreaterThan(2);
+    if (economical) {
+      expect(times.length).toBeGreaterThan(2);
+      expect(times.length).toBeLessThanOrEqual(samples + 1);
+      for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThan(70);
+    } else {
+      expect(times.length).toBeGreaterThan(samples * 2);
     }
+    if (renderer) {
+      await expect(page.locator('html')).toHaveAttribute('data-webgl-probes', '1');
+      await expect(page.locator('html')).toHaveAttribute('data-webgl-probe-released', 'true');
+    }
+    expect(issues).toEqual([]);
   });
-  expect(draws.length).toBeGreaterThan(2);
-  for (let i = 1; i < draws.length; i++) expect(draws[i] - draws[i - 1]).toBeGreaterThan(70);
-  expect(issues).toEqual([]);
-});
+}
 
 test('keeps CSS filtering when the canvas context cannot apply the blur', async ({ page }) => {
   await page.addInitScript(() => {
