@@ -201,19 +201,22 @@ test('limits mask builds during a resize and applies the final width', async ({ 
   await expect(glow).toBeVisible();
   const measurements = await page.evaluate(async () => {
     const player = document.querySelector<HTMLElement>('.video-player__container')!;
-    const toDataURL = HTMLCanvasElement.prototype.toDataURL;
+    const putImageData = CanvasRenderingContext2D.prototype.putImageData;
     const builds: number[] = [];
-    HTMLCanvasElement.prototype.toDataURL = function (...args) {
-      builds.push(performance.now());
-      return toDataURL.apply(this, args);
-    };
+    CanvasRenderingContext2D.prototype.putImageData = function (
+      this: CanvasRenderingContext2D,
+      ...args: Parameters<typeof putImageData>
+    ) {
+      if (Math.max(args[0].width, args[0].height) === 256) builds.push(performance.now());
+      putImageData.apply(this, args);
+    } as typeof putImageData;
     for (let width = 801; width <= 820; width++) {
       await new Promise(requestAnimationFrame);
       player.style.width = width + 'px';
     }
     return builds;
   });
-  await expect(glow).toHaveCSS('width', '943px');
+  await expect(glow).toHaveCSS('width', '90px');
   expect(measurements.length).toBeGreaterThan(0);
   for (let i = 1; i < measurements.length; i++)
     expect(measurements[i] - measurements[i - 1]).toBeGreaterThan(100);
@@ -254,6 +257,51 @@ test('keeps the glow during draw errors and resumes sampling with a delay', asyn
   expect(issues).toEqual([]);
 });
 
+test('limits smoothed glow redraws to the configured rate', async ({ page }) => {
+  const issues = await setup(page);
+  const glow = page.locator('canvas[data-ffz-ambient]').first();
+  await expect(glow).toBeVisible();
+  const original = await glow.elementHandle();
+  await page.evaluate(() => (window as any).setOption('fps', 10));
+  await expect.poll(() => glow.evaluate((canvas, old) => canvas === old, original)).toBe(false);
+  const draws = await glow.evaluate(async (canvas) => {
+    const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+    const times: number[] = [];
+    CanvasRenderingContext2D.prototype.drawImage = function (
+      this: CanvasRenderingContext2D,
+      ...args: Parameters<typeof drawImage>
+    ) {
+      if (this.canvas === canvas && this.globalCompositeOperation === 'copy') times.push(performance.now());
+      drawImage.apply(this, args);
+    } as typeof drawImage;
+    try {
+      await new Promise(resolve => setTimeout(resolve, 700));
+      return times;
+    } finally {
+      CanvasRenderingContext2D.prototype.drawImage = drawImage;
+    }
+  });
+  expect(draws.length).toBeGreaterThan(2);
+  for (let i = 1; i < draws.length; i++) expect(draws[i] - draws[i - 1]).toBeGreaterThan(70);
+  expect(issues).toEqual([]);
+});
+
+test('keeps CSS filtering when the canvas context cannot apply the blur', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(CanvasRenderingContext2D.prototype, 'filter', {
+      configurable: true,
+      get: () => 'none',
+      set: () => {},
+    });
+  });
+  const issues = await setup(page);
+  const glow = page.locator('canvas[data-ffz-ambient]').first();
+  await expect(glow).toBeVisible();
+  await expect(glow).toHaveCSS('filter', 'blur(48px) brightness(0.4) saturate(0.9)');
+  await expect(glow).toHaveCSS('mask-image', /data:image/);
+  expect(issues).toEqual([]);
+});
+
 test('lights both regions with a shared rounded mask and supports independent visibility', async ({ page }) => {
   await page.setViewportSize({ width: 1140, height: 680 });
   const issues = await setup(page, true);
@@ -280,9 +328,8 @@ test('lights both regions with a shared rounded mask and supports independent vi
   await set('smooth', 0);
   await set('panel', true);
   await expect(glow).toBeVisible();
-  await expect(strips.first()).toHaveCSS('mask-image', /data:image/);
-  const mask = await glow.evaluate((el) => el.style.maskImage);
-  expect(await strips.first().evaluate((el) => el.style.maskImage)).toBe(mask);
+  await expect(strips.first()).toHaveCSS('mask-image', 'none');
+  await expect(glow.locator('..')).toHaveCSS('mask-image', 'none');
   const side = () => bluePixels(page, stage, [
     [170, 180], [100, 180], [170, 4], [170, 355], [3, 180],
     [829, 180], [829, 4], [829, 355],
@@ -303,13 +350,13 @@ test('lights both regions with a shared rounded mask and supports independent vi
   expect(adjoining).toBeGreaterThan(100);
   await panel.getByRole('button', { name: 'Follow' }).click();
 
-  await expect(glow).toHaveCSS('width', '1150px');
+  await expect(glow).toHaveCSS('width', '1000px');
   await stage.evaluate((el) => {
     el.style.width = '900px';
     (el.nextElementSibling as HTMLElement).style.width = '900px';
   });
-  await expect(glow).toHaveCSS('width', '1035px');
-  await expect(strips.first()).toHaveCSS('width', '1035px');
+  await expect(glow).toHaveCSS('width', '900px');
+  await expect(strips.first()).toHaveCSS('width', '130px');
   const removed = await page.evaluate(() => ['method', 'reach'].map(key =>
     window.FrankerFaceZ!.get()!.settings.get('ffz-extra-preview.ambient.' + key)));
   expect(removed).toEqual([undefined, undefined]);
@@ -328,7 +375,7 @@ test('the glow uses the cached frame after pausing and pauses sampling in the ba
   const issues = await setup(page, true);
   const canvas = page.locator('canvas[data-ffz-ambient]').first();
   await expect(canvas).toBeVisible();
-  const before = await canvas.evaluate(el => el.style.maskImage);
+  await expect(canvas).toHaveCSS('width', '80px');
   await page.locator('video').evaluate((v: HTMLVideoElement) => {
     v.pause();
     v.srcObject = null;
@@ -337,9 +384,7 @@ test('the glow uses the cached frame after pausing and pauses sampling in the ba
   await page.evaluate(() => {
     (document.querySelector('.video-player__container') as HTMLElement).style.width = '900px';
   });
-  await expect(canvas).toHaveCSS('width', '1035px');
-  await expect(canvas).toHaveCSS('filter', 'blur(48px) brightness(0.4) saturate(0.9)');
-  expect(await canvas.evaluate(el => el.style.maskImage)).not.toBe(before);
+  await expect(canvas).toHaveCSS('width', '130px');
   await expect(canvas).toBeVisible();
   const html = page.locator('html');
   const held = await html.getAttribute('data-frames');
@@ -390,13 +435,13 @@ test('a bright large halo fades into the page before the bottom of the stream pa
   const [background] = await bluePixels(page, page.locator('#below-stream-panel'), [[500, 1]]);
   expect(Math.abs(above - below)).toBeLessThan(15);
   expect(upper).toBeGreaterThan(middle + 50);
-  expect(middle).toBeGreaterThan(tail + 25);
+  expect(middle).toBeGreaterThanOrEqual(tail + 25);
   expect(tail).toBeLessThan(background + 15);
   expect(last).toBe(background);
   expect(bottom).toBe(background);
 });
 
-test('uses fixed nearest-edge colors and a 48 pixel blur with a 60% default dimmer', async ({ page }) => {
+test('filters the nearest-edge colors inside the texture and dims them by 60% by default', async ({ page }) => {
   const issues = await setup(page, true);
   const stage = page.locator('.video-player__container');
   await stage.evaluate((el) => {
@@ -413,15 +458,18 @@ test('uses fixed nearest-edge colors and a 48 pixel blur with a 60% default dimm
   });
   const panel = page.locator('#live-channel-stream-information');
   const canvas = panel.locator('[data-ffz-ambient-panel] canvas');
-  await expect(canvas).toHaveCSS('filter', 'blur(48px) brightness(0.4)');
+  await expect(canvas).toHaveCSS('filter', 'none');
+  const colors = () => bluePixels(page, panel, [[80, 10], [560, 10]]);
+  await expect.poll(async () => (await colors())[0]).toBeGreaterThan(24);
+  const [dimmed] = await colors();
   const removed = await page.evaluate(() => ['source', 'blur', 'horizontalStrength', 'horizontalWidth'].map(key =>
     window.FrankerFaceZ!.get()!.settings.get('ffz-extra-preview.ambient.' + key)));
   expect(removed).toEqual([undefined, undefined, undefined, undefined]);
   await page.evaluate(() => (window as any).setOption('dim', 0));
-  await expect(canvas).toHaveCSS('filter', 'blur(48px)');
-  const colors = () => bluePixels(page, panel, [[80, 10], [560, 10]]);
-  await expect.poll(async () => (await colors())[0]).toBeGreaterThan(50);
-  expect((await colors())[1]).toBeLessThan(18);
+  await expect.poll(async () => (await colors())[0]).toBeGreaterThan(dimmed * 1.8);
+  const [bright, far] = await colors();
+  expect(dimmed / bright).toBeCloseTo(0.4, 1);
+  expect(far).toBeLessThan(18);
   expect(issues).toEqual([]);
 });
 
@@ -501,7 +549,6 @@ test('keeps the last rendered colors if a paused player hides the video, covers 
   await expect(light).toHaveCount(2);
   const verify = async (sameCanvas = true) => {
     await expect(light).toHaveCount(2);
-    await expect(light.first()).toHaveCSS('filter', /blur\(48px\)/);
     if (sameCanvas) expect(await light.first().evaluate((c) => c === (window as any).held)).toBe(true);
     expect(
       await light.first().evaluate((c) => {

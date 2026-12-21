@@ -100,9 +100,9 @@ interface Frame {
   height: number;
 }
 
-function filters({ dim, saturation }: Appearance) {
+function filters({ dim, saturation }: Appearance, blur: number) {
   return [
-    'blur(' + GLOW_BLUR + 'px)',
+    'blur(' + blur + 'px)',
     dim && 'brightness(' + (100 - dim) + '%)',
     saturation !== 100 && 'saturate(' + saturation + '%)',
   ].filter(Boolean).join(' ');
@@ -237,8 +237,9 @@ function edgeOpacity(distance: number, width: number, strength: number) {
   return width ? 1 - strength / 100 * (1 - smoothstep(distance / width)) : 1;
 }
 
-const PANEL_MASK = `linear-gradient(to bottom, black 16%, rgba(0,0,0,0.85) 34%,
-  rgba(0,0,0,0.48) 55%, rgba(0,0,0,0.16) 73%, rgba(0,0,0,0.03) 85%, transparent 92%)`;
+const PANEL_FADE = [[0.16, 1], [0.34, 0.85], [0.55, 0.48], [0.73, 0.16], [0.85, 0.03], [0.92, 0]];
+const PANEL_MASK = 'linear-gradient(to bottom, ' +
+  PANEL_FADE.map(([stop, alpha]) => `rgba(0,0,0,${alpha}) ${Math.round(stop * 100)}%`).join(', ') + ')';
 
 function cornerMixer(width: number, height: number) {
   const create = () => {
@@ -268,7 +269,7 @@ function cornerMixer(width: number, height: number) {
   };
 }
 
-interface PanelBounds {
+interface Region {
   x: number;
   y: number;
   width: number;
@@ -278,7 +279,8 @@ interface PanelBounds {
 type Halo = NonNullable<ReturnType<typeof createHalo>>;
 
 function createHalo(
-  width: number, height: number, bars: Bars | null, panel: PanelBounds | null, theater: boolean,
+  width: number, height: number, bars: Bars | null, panel: Region | null, theater: boolean,
+  look: Appearance,
 ) {
   const x = bars?.sides ? bars.size : 0;
   const y = bars && !bars.sides ? bars.size : 0;
@@ -294,6 +296,13 @@ function createHalo(
   if (!surface) return;
   const { ctx, canvas } = surface;
   const tw = mask.width = canvas.width, th = mask.height = canvas.height;
+  // Filter the shared texture once at its own resolution. Each region just scales it.
+  const filtered = makeSurface(0, tw, th);
+  if (filtered && 'filter' in filtered.ctx) {
+    filtered.ctx.filter = filters(look, GLOW_BLUR * scale);
+    filtered.ctx.globalCompositeOperation = 'copy';
+  }
+  const texture = filtered?.ctx.filter && filtered.ctx.filter !== 'none' ? filtered : undefined;
   const maskContext = mask.getContext('2d');
   if (!maskContext) return;
   const alpha = maskContext.createImageData(tw, th);
@@ -322,7 +331,6 @@ function createHalo(
     }
   }
   maskContext.putImageData(alpha, 0, 0);
-  const maskImage = `url("${mask.toDataURL()}")`;
 
   const px = Math.round(reachX * tw / fieldWidth), py = Math.round(reachY * th / fieldHeight);
   const iw = tw - 2 * px, ih = th - 2 * py;
@@ -334,8 +342,10 @@ function createHalo(
   );
   let previous: Frame | undefined;
   return {
-    canvas,
-    maskImage,
+    canvas: texture?.canvas ?? canvas,
+    mask,
+    cssFilter: texture ? '' : filters(look, GLOW_BLUR),
+    cssMask: texture ? '' : `url("${mask.toDataURL()}")`,
     width: fieldWidth, height: fieldHeight,
     x: x - reachX, y: y - reachY,
     paint(frame: Frame) {
@@ -363,22 +373,23 @@ function createHalo(
             ctx.drawImage(top, farX ? GLOW_SAMPLES - 1 : 0, 0, 1, 1, cx, cy, px, py);
         }
       }
+      texture?.ctx.drawImage(canvas, 0, 0);
       previous = frame;
     },
   };
 }
 
-function haloSurface(halo: Halo, look: Appearance, smooth: number, regionX: number, regionY: number) {
+function cssHaloSurface(halo: Halo, smooth: number, { x, y }: Region) {
   const surface = makeSurface(smooth, halo.canvas.width, halo.canvas.height);
   if (!surface) return;
   const { canvas, ctx } = surface;
-  canvas.style.left = `${halo.x - regionX}px`;
-  canvas.style.top = `${halo.y - regionY}px`;
+  canvas.style.left = `${halo.x - x}px`;
+  canvas.style.top = `${halo.y - y}px`;
   canvas.style.width = `${halo.width}px`;
   canvas.style.height = `${halo.height}px`;
-  canvas.style.maskImage = halo.maskImage;
+  canvas.style.maskImage = halo.cssMask;
   canvas.style.maskSize = '100% 100%';
-  canvas.style.filter = filters(look);
+  canvas.style.filter = halo.cssFilter;
   return {
     ...surface,
     paint(frame: Frame) {
@@ -388,15 +399,69 @@ function haloSurface(halo: Halo, look: Appearance, smooth: number, regionX: numb
   };
 }
 
+function haloSurface(halo: Halo, smooth: number, region: Region, panel = false) {
+  if (halo.cssFilter) return cssHaloSurface(halo, smooth, region);
+  const scaleX = halo.canvas.width / halo.width, scaleY = halo.canvas.height / halo.height;
+  const x = (region.x - halo.x) * scaleX, y = (region.y - halo.y) * scaleY;
+  const w = region.width * scaleX, h = region.height * scaleY;
+  if (w <= 0 || h <= 0) return;
+  const width = Math.ceil(w), height = Math.ceil(h);
+  const surface = makeSurface(smooth, width, height);
+  if (!surface) return;
+  const mask = document.createElement('canvas');
+  const canvas = document.createElement('canvas');
+  mask.width = canvas.width = width;
+  mask.height = canvas.height = height;
+  const matte = mask.getContext('2d'), output = canvas.getContext('2d');
+  if (!matte || !output) return;
+  canvas.style.cssText = surface.canvas.style.cssText;
+  canvas.style.left = canvas.style.top = '0';
+  canvas.style.width = region.width + 'px';
+  canvas.style.height = region.height + 'px';
+
+  // Crop the static mask at texture resolution along with the color. The browser
+  // composites only the small visible strip, with no element-sized CSS effects.
+  matte.drawImage(halo.mask, x, y, w, h, 0, 0, width, height);
+  if (panel) {
+    const fade = matte.createLinearGradient(0, 0, 0, height);
+    for (const [stop, alpha] of PANEL_FADE) fade.addColorStop(stop, `rgba(0,0,0,${alpha})`);
+    matte.globalCompositeOperation = 'destination-in';
+    matte.fillStyle = fade;
+    matte.fillRect(0, 0, width, height);
+  }
+
+  const present = () => {
+    output.globalCompositeOperation = 'copy';
+    output.drawImage(surface.canvas, 0, 0);
+    output.globalCompositeOperation = 'destination-in';
+    output.drawImage(mask, 0, 0);
+  };
+
+  return {
+    canvas,
+    paint(frame: Frame) {
+      halo.paint(frame);
+      surface.ctx.drawImage(halo.canvas, x, y, w, h, 0, 0, width, height);
+      if (!smooth) present();
+    },
+    mix(alpha: number) {
+      if (!smooth) return;
+      surface.mix(alpha);
+      present();
+    },
+  };
+}
+
 function playerStrips(
-  { sides, size }: Bars, width: number, height: number, look: Appearance, smooth: number, halo: Halo,
+  { sides, size }: Bars, width: number, height: number, smooth: number, halo: Halo,
 ) {
   const w = sides ? size : width;
   const h = sides ? height : size;
 
   function strip(far: boolean) {
-    const surface = haloSurface(halo, look, smooth,
-      sides && far ? width - w : 0, !sides && far ? height - h : 0);
+    const surface = haloSurface(halo, smooth, {
+      x: sides && far ? width - w : 0, y: !sides && far ? height - h : 0, width: w, height: h,
+    });
     if (!surface) return;
     const clip = makeClip();
     clip.dataset.ffzAmbientClip = ID;
@@ -413,7 +478,7 @@ function playerStrips(
   return a && b ? [a, b] as const : null;
 }
 
-function panelBounds(panel: HTMLElement, host: HTMLElement): PanelBounds {
+function panelBounds(panel: HTMLElement, host: HTMLElement): Region {
   const rect = panel.getBoundingClientRect(), anchor = host.getBoundingClientRect();
   return {
     x: rect.left + panel.clientLeft - anchor.left - host.clientLeft,
@@ -424,15 +489,15 @@ function panelBounds(panel: HTMLElement, host: HTMLElement): PanelBounds {
 }
 
 function panelStrip(
-  panel: HTMLElement, bounds: PanelBounds, halo: Halo, look: Appearance, smooth: number,
+  panel: HTMLElement, bounds: Region, halo: Halo, smooth: number,
 ) {
-  const profile = haloSurface(halo, look, smooth, bounds.x, bounds.y);
+  const profile = haloSurface(halo, smooth, bounds, true);
   if (!profile) return;
   const clip = makeClip();
   clip.dataset.ffzAmbientPanel = ID;
   clip.style.inset = '0';
   clip.style.zIndex = '-1';
-  clip.style.maskImage = PANEL_MASK;
+  if (halo.cssFilter) clip.style.maskImage = PANEL_MASK;
   clip.append(profile.canvas);
   const oldPosition = panel.style.position;
   const oldIsolation = panel.style.isolation;
@@ -467,11 +532,11 @@ function lighting(
   const vw = video.videoWidth || saved?.width || 0;
   const vh = video.videoHeight || saved?.height || 0;
   const bounds = panel && panelBounds(panel, host);
-  const halo = createHalo(width, height, contentBars, bounds, theater);
+  const halo = createHalo(width, height, contentBars, bounds, theater, options.halo);
   if (!halo) return;
-  const strips = geometry && playerStrips(geometry, width, height, options.halo, options.smooth, halo);
+  const strips = geometry && playerStrips(geometry, width, height, options.smooth, halo);
   const below = panel && bounds &&
-    panelStrip(panel, bounds, halo, options.halo, options.smooth);
+    panelStrip(panel, bounds, halo, options.smooth);
   const surfaces = [...(strips || []), ...(below ? [below] : [])];
   if (!surfaces.length) return;
   const oldHostPosition = host.style.position;
@@ -497,11 +562,17 @@ function lighting(
   let failures = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastMix = 0;
+  let mixDue = 0;
   let lastSample = 0;
   let mixing = false;
   let painted = false;
   let needsSample = !saved;
   const { smooth, fps } = options;
+  const interval = fps ? 1000 / fps : 0;
+
+  function nextUpdate(deadline: number, time: number) {
+    return (deadline && time - deadline < interval ? deadline : time) + interval;
+  }
 
   function paint(next: Frame, time: number, immediate: boolean) {
     for (const surface of surfaces) {
@@ -511,7 +582,10 @@ function lighting(
     }
     mixing = !!smooth && painted && !immediate;
     lastSample = time;
-    if (!lastMix || !mixing) lastMix = time;
+    if (!mixing) {
+      lastMix = time;
+      mixDue = time + interval;
+    }
     painted = true;
   }
 
@@ -554,8 +628,7 @@ function lighting(
         retryAt = 0;
         previous = position;
         needsSample = false;
-        const interval = fps ? 1000 / fps : 0;
-        due = (due && time - due < interval ? due : time) + interval;
+        due = nextUpdate(due, time);
       } catch {
         // Retain the last visible glow and wait before asking the decoder again.
         retryAt = time + 500 * 2 ** Math.min(failures++, 4);
@@ -563,11 +636,12 @@ function lighting(
         return;
       }
     }
-    if (mixing) {
+    if (mixing && time + 1 >= mixDue) {
       const settled = time - lastSample >= 2.8 * smooth * 5;
       for (const surface of surfaces)
         surface.mix(settled ? 1 : blendWeight(time - lastMix, smooth));
       lastMix = time;
+      mixDue = nextUpdate(mixDue, time);
       mixing = !settled;
     }
     // Use the browser's paint loop without registering callbacks on the video element.
