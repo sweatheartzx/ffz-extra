@@ -1,0 +1,23 @@
+{
+  "name": "ffz-extra",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build": "pnpm run build:release",
+    "preview": "node scripts/build.mjs --preview && node scripts/preview-proof.mjs --save",
+    "build:release": "node scripts/build.mjs --release && node scripts/verify-release.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run tests/unit.test.ts && node --test tests/release.test.mjs",
+    "test:browser": "playwright test",
+    "check": "pnpm run preview && pnpm run typecheck && pnpm test && pnpm run build:release && pnpm run test:browser",
+    "check:preview": "node scripts/preview-proof.mjs && pnpm run typecheck && pnpm test && pnpm exec playwright test --grep @preview && node scripts/preview-proof.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "esbuild": "0.27.3",
+    "typescript": "5.9.3",
+    "vitest": "4.1.8"
+  }
+}

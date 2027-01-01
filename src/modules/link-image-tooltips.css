@@ -1,0 +1,21 @@
+.ffz-rich-tip:has(.ffz--rich-gallery[data-items="1"] :is(img, video[loop])) {
+  width: min(400px, calc(100vw - 24px));
+  max-width: 400px;
+  --ffz-extra-tooltip-image-height: min(420px, 60vh);
+}
+
+.ffz-rich-tip .ffz--rich-gallery[data-items="1"]:has(:is(img, video[loop])) {
+  max-height: var(--ffz-extra-tooltip-image-height);
+}
+
+.ffz-rich-tip .ffz--rich-gallery[data-items="1"] .ffz--gallery-column:has(:is(img, video[loop])) {
+  max-height: calc(var(--ffz-extra-tooltip-image-height) + 4px);
+}
+
+.ffz-rich-tip .ffz--rich-gallery[data-items="1"] .ffz--gallery-column :is(img, video[loop]) {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: var(--ffz-extra-tooltip-image-height);
+  object-fit: contain;
+}

@@ -1,0 +1,75 @@
+name: Release FFZ Extra
+run-name: Release v${{ inputs.version }} from ${{ inputs.expected_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full SHA of the reviewed release commit on main
+        required: true
+        type: string
+      version:
+        description: Stable version without the v prefix
+        required: true
+        type: string
+      notes:
+        description: Release notes in English
+        required: true
+        type: string
+
+concurrency:
+  group: ffz-extra-stable
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && inputs.expected_sha != '' && inputs.version != ''
+    uses: ./.github/workflows/check.yml
+    with:
+      expected_sha: ${{ inputs.expected_sha }}
+      version: ${{ inputs.version }}
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify files and publish the reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test -n "$NOTES"
+          files=(ffz-extra.user.js ffz-extra.meta.js)
+          sha256sum "${files[@]}" | diff - SHA256SUMS
+          check_main() {
+            test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$EXPECTED_SHA"
+          }
+          check_main
+          tags=$(gh api --paginate "repos/$GH_REPO/tags" --jq '.[].name')
+          if grep -Fxq "$tag" <<< "$tags"; then exit 1; fi
+          gh release create "$tag" "${files[@]}" --draft --target "$EXPECTED_SHA" \
+            --title "FFZ Extra $tag" --notes="$NOTES"
+          gh release view "$tag" --json isDraft,targetCommitish,assets |
+            jq -e --arg sha "$EXPECTED_SHA" '.isDraft and .targetCommitish == $sha and
+              ([.assets[].name] | sort) == ["ffz-extra.meta.js","ffz-extra.user.js"]'
+          gh release download "$tag" --dir verify --pattern 'ffz-extra.*.js'
+          (cd verify && sha256sum -c ../SHA256SUMS)
+          check_main
+          gh release edit "$tag" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$EXPECTED_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$tag"
