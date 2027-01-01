@@ -1,6 +1,10 @@
 # FFZ Extra
 
-FFZ Extra is a [FrankerFaceZ](https://www.frankerfacez.com/) add-on for Twitch, distributed as a Tampermonkey userscript. I vibe-coded it primarily for personal use.
+FFZ Extra is a [FrankerFaceZ](https://www.frankerfacez.com/) add-on for Twitch, distributed as a Tampermonkey userscript.
+
+Vibe-coded primarily for personal use.
+
+**[Install FFZ Extra](https://github.com/sweatheartzx/ffz-extra/releases/latest/download/ffz-extra.user.js)**
 
 ## Development
 
